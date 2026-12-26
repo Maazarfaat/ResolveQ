@@ -1,0 +1,180 @@
+{
+  "profile_id": "storefront_ecommerce",
+  "name": "Demo E-Commerce Storefront Profile",
+  "description": "Declarative probe profile for the controlled ResolveQ e-commerce demo storefront (pricing, discounts, checkout, quantity validation).",
+  "framework": "fastapi",
+  "requires_database_health": true,
+  "match_paths": ["/products", "/calculate-price", "/checkout", "/diagnostics/logs"],
+  "match_repo_slugs": ["shop-stable-rollback", "shop-unsafe-candidate"],
+  "health_path": "/health",
+  "version_path": "/version",
+  "diagnostics_path": "/diagnostics/logs",
+  "probes": [
+    {
+      "probe_id": "health_check",
+      "name": "Application Health Check",
+      "description": "Verify /health returns HTTP 200, healthy status, and db_connected=true.",
+      "role": "health",
+      "method": "GET",
+      "path": "/health",
+      "expected_status": [200],
+      "assertions": [
+        { "field": "status", "op": "eq", "value": "healthy" },
+        { "field": "db_connected", "op": "eq", "value": true }
+      ],
+      "tags": ["health", "database", "availability"]
+    },
+    {
+      "probe_id": "catalog_db_check",
+      "name": "Catalog & Database Connectivity Probe",
+      "description": "Verify /products returns catalog records with live db_connected=true.",
+      "role": "regression",
+      "method": "GET",
+      "path": "/products",
+      "expected_status": [200],
+      "assertions": [
+        { "field": "db_connected", "op": "eq", "value": true },
+        { "field": "products.0.id", "op": "exists" }
+      ],
+      "tags": ["database", "availability", "conflict_check"]
+    },
+    {
+      "probe_id": "diagnostics_log_check",
+      "name": "Diagnostics & Runtime Log Inspection",
+      "description": "Fetch runtime logs and internal health snapshot from /diagnostics/logs.",
+      "role": "logs",
+      "method": "GET",
+      "path": "/diagnostics/logs",
+      "expected_status": [200],
+      "assertions": [
+        { "field": "db_connected", "op": "eq", "value": true },
+        { "field": "checkout_api_status", "op": "eq", "value": "operational" }
+      ],
+      "tags": ["logs", "database", "conflict_check"]
+    },
+    {
+      "probe_id": "price_no_discount",
+      "name": "Standard Price Calculation",
+      "description": "Verify base pricing math for 2x PROD-101 ($100) without any discount code.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/calculate-price",
+      "payload": { "product_id": "PROD-101", "quantity": 2 },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "subtotal", "op": "approx", "value": 200.0 },
+        { "field": "discount_amount", "op": "approx", "value": 0.0 },
+        { "field": "tax", "op": "approx", "value": 16.0 },
+        { "field": "total", "op": "approx", "value": 216.0 }
+      ],
+      "tags": ["pricing", "baseline"]
+    },
+    {
+      "probe_id": "price_save10_repro",
+      "name": "SAVE10 Discount Calculation",
+      "description": "Verify 10% SAVE10 discount for 2x PROD-101 ($200 subtotal).",
+      "role": "reproduction",
+      "method": "POST",
+      "path": "/calculate-price",
+      "payload": { "product_id": "PROD-101", "quantity": 2, "discount_code": "SAVE10" },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "subtotal", "op": "approx", "value": 200.0 },
+        { "field": "discount_amount", "op": "approx", "value": 20.0 },
+        { "field": "taxable_amount", "op": "approx", "value": 180.0 },
+        { "field": "tax", "op": "approx", "value": 14.4 },
+        { "field": "total", "op": "approx", "value": 194.4 }
+      ],
+      "tags": ["pricing", "discount", "reproduction"]
+    },
+    {
+      "probe_id": "checkout_save10_repro",
+      "name": "SAVE10 Checkout Flow",
+      "description": "Execute full checkout with 2x PROD-101 and SAVE10 discount code.",
+      "role": "reproduction",
+      "method": "POST",
+      "path": "/checkout",
+      "payload": { "product_id": "PROD-101", "quantity": 2, "discount_code": "SAVE10", "customer_email": "verify@resolveq.local" },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "subtotal", "op": "approx", "value": 200.0 },
+        { "field": "discount_amount", "op": "approx", "value": 20.0 },
+        { "field": "taxable_amount", "op": "approx", "value": 180.0 },
+        { "field": "tax", "op": "approx", "value": 14.4 },
+        { "field": "total", "op": "approx", "value": 194.4 },
+        { "field": "status", "op": "eq", "value": "confirmed" },
+        { "field": "payment_status", "op": "eq", "value": "authorized" }
+      ],
+      "tags": ["checkout", "discount", "reproduction"]
+    },
+    {
+      "probe_id": "price_save20_check",
+      "name": "SAVE20 Discount Calculation",
+      "description": "Verify 20% SAVE20 discount for 1x PROD-102 ($120 unit price).",
+      "role": "regression",
+      "method": "POST",
+      "path": "/calculate-price",
+      "payload": { "product_id": "PROD-102", "quantity": 1, "discount_code": "SAVE20" },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "subtotal", "op": "approx", "value": 120.0 },
+        { "field": "discount_amount", "op": "approx", "value": 24.0 },
+        { "field": "taxable_amount", "op": "approx", "value": 96.0 },
+        { "field": "tax", "op": "approx", "value": 7.68 },
+        { "field": "total", "op": "approx", "value": 103.68 }
+      ],
+      "tags": ["pricing", "discount"]
+    },
+    {
+      "probe_id": "checkout_no_discount",
+      "name": "Standard Checkout Flow",
+      "description": "Verify checkout works for 1x PROD-102 without a discount code.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/checkout",
+      "payload": { "product_id": "PROD-102", "quantity": 1, "customer_email": "baseline@resolveq.local" },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "total", "op": "approx", "value": 129.6 },
+        { "field": "payment_status", "op": "eq", "value": "authorized" }
+      ],
+      "tags": ["checkout", "availability", "baseline"]
+    },
+    {
+      "probe_id": "qty_negative_regression",
+      "name": "Negative Quantity Validation",
+      "description": "Confirm negative quantity (-2) is rejected with HTTP 400 or 422.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/checkout",
+      "payload": { "product_id": "PROD-101", "quantity": -2, "customer_email": "neg@resolveq.local" },
+      "expected_status": [400, 422],
+      "assertions": [],
+      "tags": ["validation", "regression"]
+    },
+    {
+      "probe_id": "qty_zero_regression",
+      "name": "Zero Quantity Validation",
+      "description": "Confirm zero quantity (0) is rejected with HTTP 400 or 422.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/calculate-price",
+      "payload": { "product_id": "PROD-101", "quantity": 0 },
+      "expected_status": [400, 422],
+      "assertions": [],
+      "tags": ["validation", "regression"]
+    },
+    {
+      "probe_id": "unknown_product_check",
+      "name": "Unknown Product Handling",
+      "description": "Confirm unknown SKU PROD-999 returns HTTP 404.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/calculate-price",
+      "payload": { "product_id": "PROD-999", "quantity": 1 },
+      "expected_status": [404],
+      "assertions": [],
+      "tags": ["error_handling", "validation"]
+    }
+  ]
+}

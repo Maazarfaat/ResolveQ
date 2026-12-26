@@ -1,0 +1,75 @@
+# ResolveQ — Implementation Task Checklist
+
+- [x] **Phase A**: Assess existing TestQ codebase, local changes, Docker images, and Ollama model.
+- [x] **Phase B**: Initialize independent ResolveQ workspace, Python venv, requirements, `.env`, `.gitignore`, sandbox Dockerfile, and build `resolveq-sandbox-python:latest`.
+- [x] **Phase C**: Build controlled FastAPI e-commerce demo app and reproducible Git repository initialization script (Version A Stable, Version B Faulty w/ misleading log, Version C Unsafe recovery candidate).
+- [x] **Phase D**: Adapt hardened Docker sandbox manager, Git service (full history & commit checkout), health checker, evidence manager (SHA-256), and deterministic probe library.
+- [x] **Phase E**: Implement 5 specialized multi-agent modules (`ReproductionAgent`, `HypothesisAgent`, `ExperimentAgent`, `VerificationAgent`, `RecoveryAgent`) with typed Pydantic schemas, scoped tools, and real Ollama inference (`qwen2.5-coder:3b`).
+- [x] **Phase F**: Implement Competing Hypothesis Engine and Conflict Detection Engine with bounded re-execution and escalation.
+- [x] **Phase G**: Implement Verified Git Rollback Engine (isolated candidate workspace, regression gate, commit-bound human approval, managed demo restore, post-recovery verification) and full FastAPI REST + SSE API + JSON/HTML reports.
+- [x] **Phase H**: Build ResolveQ React/TypeScript/Vite/Tailwind frontend following the TestQ ivory/terracotta design language with Welcome page + all 7 mandatory screens connected to live backend APIs and SSE.
+- [x] **Phase I**: Run full test suite (unit, API, Docker, real Ollama, conflict detection, rollback, unsafe rollback prevention, approval rejection, evidence integrity), execute all 4 mandatory demos, build frontend, verify Docker cleanup, and inspect UI screens.
+- [x] **Phase J**: Write `README.md`, `ARCHITECTURE.md`, `REUSED_COMPONENTS.md`, and initial acceptance report.
+- [x] **Phase 5A**: Add structured probe outcomes (`PASS`, `ASSERTION_FAILED`, `ENDPOINT_NOT_FOUND`, `CONNECTION_ERROR`, `TIMEOUT`, `INVALID_RESPONSE`, `UNSUPPORTED`, `INCONCLUSIVE`), prevent HTTP 404 from supporting business hypotheses, make DB health assertions optional.
+- [x] **Phase 5B**: Implement declarative probe engine (`probe_engine.py`) and JSON application profiles (`profiles/storefront_ecommerce.json`, `profiles/shipping_fee.json`); keep `probe_library.py` as backwards-compatible facade.
+- [x] **Phase 5C**: Implement dynamic in-sandbox OpenAPI route discovery (`api_discovery.py`).
+- [x] **Phase 5D**: Generalize all 5 agents (open `category: str`, discovered routes, active `available_probes`, `selection_reasons`, `missing_evidence`).
+- [x] **Phase 5E**: Upgrade `rollback_engine.py` to evaluate up to 5 ancestor commits (`evaluate_multiple_candidates`), preferring the nearest verified safe ancestor with commit/digest-bound approval.
+- [x] **Phase 5F**: Implement controlled local repository registration (`repo_registry.py`, `POST /api/repositories/register`) blocking `TestQ/`, symlinks, traversal, and paths outside approved roots.
+- [x] **Phase 5G**: Remove hardcoded storefront strings from `hypothesis_engine.py` and `conflict_engine.py`; add `HEALTH_VS_FUNCTIONAL_FAILURE` conflict type.
+- [x] **Phase 5H**: Enhance `NewInvestigation.tsx`, `RecoveryCentre.tsx`, and `EvidenceConflicts.tsx` with repo registration, test profile selector, custom probe inputs, candidate limit, multi-candidate comparison table, and structured outcome badges.
+- [x] **Phase 5I**: Run 17/17 automated tests, build production frontend, and execute live 3-domain E2E validation (`shop-stable-rollback`, 3-commit `shipping-fee-app`, frozen-engine profile-less 3-commit `hotel-booking-app`, plus negative HTTP 404 test).
+- [x] **Phase 5J**: Capture fresh Phase 5 Playwright UI screenshots, verify zero orphaned containers and untouched `TestQ/`, and deliver Phase 5J Final Acceptance Report.
+- [x] **Phase 6A**: Implement evidence-specific hypothesis evaluation (`causal_claim`, `predicted_behavior`, semantic mechanism classification independent of LLM category, cell-level evaluation, cross-hypothesis overlap refinement).
+- [x] **Phase 6B**: Build interactive Hypothesis vs. Evidence Matrix with click-to-inspect request/response/assertions/diff panel and explicit `Heuristic evidence score` disclaimer.
+- [x] **Phase 6C**: Strengthen Verification Agent with `run_independent_verification_audit()` (relevance validation, duplicate filtering, inconsistent-probe detection, SHA-256 integrity validation, deterministic override of unsupported LLM claims).
+- [x] **Phase 6D**: Implement explicit `INSUFFICIENT_REGRESSION_COVERAGE` gate blocking unsafe rollback approval when only health + reproduction checks exist (verified live on `hotel-booking-app` `301b36d9`, HTTP `409`).
+- [x] **Phase 6E**: Implement label-verified orphan container cleanup (`resolveq.managed=true`), cancellation/deadline guards, and separated timing metrics (`active`, `ai_inference`, `approval_wait`, `recovery_verify`, `total_elapsed`).
+- [x] **Phase 6F**: Freeze generic engine, create & register 4-commit `inventory-manager-app`, execute live Docker + Ollama investigation (`721bb45e`), skip faulty `v1.2.0`, block regressed `v1.1.0`, approve & recover safe `v1.0.0` (`4/4` post-recovery).
+- [x] **Phase 6G**: Pass `32/32` automated backend tests (`test_resolveq.py`, `test_phase5.py`, `test_phase6.py`), pass frontend production build, and execute fresh live reruns of storefront, shipping, hotel, and negative 404.
+- [x] **Phase 6H**: Inspect populated Phase 6 UI screenshots (`0` console/page/network errors), confirm zero orphaned Docker containers and untouched `TestQ/`, and deliver Phase 6H Final Acceptance Report.
+- [x] **Phase 7A**: Implement Multiple Regression Check Builder (Add, Edit, Duplicate w/ unique UID fix, Remove, JSON validation, duplicate exclusion, live coverage status) wired to `additional_regression_probes`.
+- [x] **Phase 7B**: Build interactive chronological `GitRecoveryTimeline.tsx` with semantic colors, suspected bug-introducer comparative check, changed files, diff, tests, and blocking reasons.
+- [x] **Phase 7C**: Build `BeforeAfterCompare.tsx` with 3 explicit stages (Before recovery, Candidate verification, Post-recovery) and JSON field diff highlighting.
+- [x] **Phase 7D**: Build read-only `InvestigationReplay.tsx` (Play, Pause, Restart, Prev, Next, scrubber, 1x/2x/4x) synchronized with the 5-agent graph.
+- [x] **Phase 7E**: Enhance `LiveInvestigation.tsx` agent collaboration inspector (responsibility, dependencies, model/tokens, evidence generated/consumed, tools & input summary, structured output).
+- [x] **Phase 7F**: Add search, status/recovery/date filters, duration sorting, Replay/Download/View actions in `Overview.tsx`, and `"Detailed evidence matrix unavailable for legacy run"` guard in `HypothesisAnalysis.tsx`.
+- [x] **Phase 7G**: Upgrade `report_generator.py` to print/PDF-ready ivory/terracotta layout with zero local path leakage + `Download PDF` button in `InvestigationReport.tsx`.
+- [x] **Phase 7H**: Verify real Docker orphan-container reconciliation (`test_phase7h_real_docker_orphan_reconciliation` PASSED).
+- [x] **Phase 7I**: Pass `35/35` pytest, production frontend build, 5-viewport Playwright check (`0` overflow, `0` errors), and browser-submitted live `inventory-manager-app` run (`f8883f5d`).
+- [x] **Phase 7J**: Deliver final Phase 7 acceptance report.
+- [x] **Phase 8A**: Fix `1366×768` Overview table layout (full-width `Investigation history` below `Final outcomes` + `System health details`, verified `scrollW=1056, clientW=1056, tableOverflowX=false`) and rename `Download PDF` → `Print / Save as PDF`.
+- [x] **Phase 8B**: Profile RTX 4050 (`100% GPU`, `2.2 GB` VRAM), add `keep_alive=30m` & `num_predict=900`, remove 10s `/api/generate` ping contention in `preflight()`, cache Docker status checks asynchronously (`asyncio.to_thread`), benchmarked live (`e8ab8705`: `68.9s` active, `36.3s` AI vs. `83.6s` / `45.9s` in `f8883f5d`).
+- [x] **Phase 8C**: Create `START_RESOLVEQ.bat`, `STOP_RESOLVEQ.bat`, `CHECK_RESOLVEQ.bat`, and supporting PowerShell 5.1 scripts under `scripts/`.
+- [x] **Phase 8D**: Verify `100%` offline readiness (`externalBlocked: []`, local `@fontsource` fonts & bundles).
+- [x] **Phase 8E**: Verify Scenario 5 read-only replay (`writeRequestsDuringReplay: []`) alongside preserved Scenarios 1–4.
+- [x] **Phase 8F**: Verify `CHECK_RESOLVEQ` (`RESULT: READY` & `NOT READY`), `STOP_RESOLVEQ` active-run guard, idempotent reuse (`4.6s`), and cold start (`16.7s`).
+- [x] **Phase 8G**: Create `DEMO_GUIDE.md` with 3-min/5-min demo scripts, exact inputs, troubleshooting, and recorded-replay fallback.
+- [x] **Phase 8H**: Deliver final Phase 8 report; keep `8001` and `3001` running with `0` leftover containers.
+- [x] **Phase 9A**: Validate `START_RESOLVEQ` / `STOP_RESOLVEQ` / `CHECK_RESOLVEQ`, verify isolated unrelated port-owner guard (`STILL_ALIVE=True`), tighten `stop_resolveq.ps1`.
+- [x] **Phase 9B**: Execute 6 fresh live investigations (`f35dfbac`, `f6c855ce`, `baa717ed`, `7457c398`, `757f497b`, `b482baf5`) on real Docker + real Ollama (`0` auto-approvals).
+- [x] **Phase 9C**: Verify offline readiness (`externalBlocked: []`, local `@fontsource`, local Docker image/Ollama/Git).
+- [x] **Phase 9D**: Rewrite `README.md` with all 24 sections and relative screenshot paths.
+- [x] **Phase 9E**: Author all 12 technical docs (`docs/01_PROBLEM_STATEMENT.md` .. `12_LIMITATIONS_AND_FUTURE_SCOPE.md`) with Mermaid diagrams.
+- [x] **Phase 9F**: Capture all 16 release screenshots at `1920×1080` in `docs/screenshots/` (`errors: []`).
+- [x] **Phase 9G**: Package clean `release/ResolveQ-Source.zip` (superseded by Phase 9.1 clean rebuild) + `ResolveQ-Source-MANIFEST.json`.
+- [x] **Phase 9H**: Extract & verify `ResolveQ-Source.zip` in isolated temp dir (`FORBIDDEN_FOUND: []`, `PERSONAL_PATH_LEAKS: []`, demo Git repos reconstructed, `IMPORT_AND_DB_OK`).
+- [x] **Phase 9I**: Complete provenance & third-party licensing audit in `REUSED_COMPONENTS.md`.
+- [x] **Phase 9J**: Deliver `RELEASE_REPORT.md` and final summary.
+- [x] **Phase 9.1 — Task 1**: Add reproducible `demo/init_shipping_app.py` (3 commits) and `demo/init_hotel_app.py` (3 commits) plus `--force` overwrite guards across all 4 demo init scripts; update `docs/11_INSTALLATION_GUIDE.md`.
+- [x] **Phase 9.1 — Task 2**: Harden `rollback_engine.py:execute_verified_rollback()` with all 8 pre-execution safeguards (duplicate guard, explicit approval, recomputed matrix digest, conflict/audit recheck, disk SHA-256 evidence re-verification, strict custom probe reconstruction, suite/coverage match, commit availability) and pass `8/8` tests in `backend/tests/test_phase9_1.py` (`43/43` total pytest passing).
+- [x] **Phase 9.1 — Task 3**: Include `RELEASE_REPORT.md` inside clean package, move ZIP size/checksum to external `ResolveQ-Source-MANIFEST.json`, and verify `26/26` relative Markdown links (`0` broken).
+- [x] **Phase 9.1 — Task 4**: Unify version `1.2.0` across `config.py`, `main.py`, `api/system.py`, `report_generator.py`, `frontend/package.json`, `frontend/package-lock.json`, `build_release_zip.py`, `ResolveQ-Source-MANIFEST.json`, and `RELEASE_REPORT.md`.
+- [x] **Phase 9.1 — Task 5**: Enforce release hygiene in `.gitignore` and `scripts/build_release_zip.py` (excluding `.env*`, `approved_repos.json`, `*.db*`, `backups/`, `release/`, caches, logs, and generated repos).
+- [x] **Phase 9.1 — Task 6**: Rebuild and extract-verify clean `release/ResolveQ-Source.zip` (`133` files, zero forbidden/leaked paths, all 4 demo repos reconstructed, `compileall` rc=0, `IMPORT_AND_DB_OK: ResolveQ v1.2.0`).
+- [x] **Phase 9.1 — Task 7**: Deliver verified Phase 9.1 final status report with exact updated ZIP size and external SHA-256 checksum.
+- [x] **Iteration 1 (Autonomous GitHub Ingestion)**: Full-history GitHub URL ingestion (`git_service.py`), extended `project_detector.py`, `repo_inspector.py`, ResolveQ browser sandboxes (`resolveq-sandbox-python-browser:latest`, `resolveq-sandbox-node:latest`), `resolveq_browser/`, unified `Finding` model, clean zero-state `Overview.tsx` & GitHub-first `NewInvestigation.tsx`, `test_iter1.py` (`6/6`).
+- [x] **Iteration 2 (Unified Multi-Agent Investigation)**: `source_code_inspector.py`, `investigation_context.py`, `autonomous_test_planner.py` (with provenance & `"X instead of Y"` guard), canonical suite digest approval binding, immutable remote GitHub snapshots, API-only root-404 `EXPECTED_BEHAVIOUR` fix, 20-section report, `test_iter2.py` (`7/7`).
+- [x] **Iteration 3 (Final Completion & Release Validation)**:
+  - Generic AST validation-constraint extractor & negative/boundary regression builder (`test_iter3.py`, `2/2`).
+  - Strict non-metadata regression coverage policy (`_METADATA_PATHS` excluded).
+  - Complete Mode A 5-agent lifecycle (`bd12ba6a`: Reproduction, Hypothesis, Experiment, Verification, Recovery honestly `SKIPPED`).
+  - Mandatory NL-only Inventory test (`1269a687`): `v1.3.0` reproduced `3/3`, `v1.2.0` blocked, **`v1.1.0` blocked by `auto_val_reg_2`**, **`v1.0.0` `AWAITING_APPROVAL` (`7/7`, `indep=4`)**.
+  - 3 real external public GitHub repos verified live (`mdn/beginner-html-site-styled`, `render-examples/fastapi`, `render-examples/express-hello-world`).
+  - Sequential backend `pytest`: **`58/58` passed** (`0` failed, `0` skipped, `30.30s`); frontend build `0` errors (`10.64s`).
+  - Final docs updated & clean `ResolveQ-Source.zip` rebuilt & extracted-verified.

@@ -1,0 +1,12 @@
+# ResolveQ Python + Browser Sandbox (reuses local Playwright 1.63.0 + Chromium layers from testq-sandbox-python:latest)
+FROM testq-sandbox-python:latest
+LABEL resolveq.hardening="1" resolveq.browser="1.63.0" resolveq.runtime="python-browser"
+USER root
+COPY backend/resolveq_browser /opt/resolveq/lib/resolveq_browser
+RUN mkdir -p /opt/resolveq \
+    && ln -sfn /opt/testq/venv /opt/resolveq/venv \
+    && ln -sfn /opt/testq/browsers /opt/resolveq/browsers \
+    && /opt/resolveq/venv/bin/python -c "import site,pathlib; pathlib.Path(site.getsitepackages()[0], 'resolveq.pth').write_text('/opt/resolveq/lib')" \
+    && chmod -R a+rX,go-w /opt/resolveq
+USER 10001:10001
+CMD ["sleep", "600"]

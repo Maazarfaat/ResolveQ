@@ -1,0 +1,67 @@
+{
+  "profile_id": "shipping_fee_service",
+  "name": "ParcelRate Shipping Service Profile",
+  "description": "Declarative probe profile for the shipping-fee-app service (standard/express quotes and negative weight validation).",
+  "framework": "fastapi",
+  "requires_database_health": false,
+  "match_paths": ["/shipping-quote", "/health"],
+  "match_repo_slugs": ["shipping-fee-app"],
+  "health_path": "/health",
+  "version_path": "/version",
+  "diagnostics_path": null,
+  "probes": [
+    {
+      "probe_id": "health_check",
+      "name": "Service Health Check",
+      "description": "Verify /health returns HTTP 200 and healthy status.",
+      "role": "health",
+      "method": "GET",
+      "path": "/health",
+      "expected_status": [200],
+      "assertions": [
+        { "field": "status", "op": "eq", "value": "healthy" }
+      ],
+      "tags": ["health"]
+    },
+    {
+      "probe_id": "quote_standard_5kg",
+      "name": "Standard Shipping Quote (5kg)",
+      "description": "Verify standard rate for 5kg parcel: $5 base + 5*$2 = $15.00.",
+      "role": "reproduction",
+      "method": "POST",
+      "path": "/shipping-quote",
+      "payload": { "weight_kg": 5, "express": false },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "shipping_fee", "op": "approx", "value": 15.0 }
+      ],
+      "tags": ["shipping", "base_rate", "reproduction"]
+    },
+    {
+      "probe_id": "quote_express_5kg",
+      "name": "Express Shipping Quote (5kg)",
+      "description": "Verify express rate for 5kg parcel: $5 base + 5*$2 + $10 express = $25.00.",
+      "role": "reproduction",
+      "method": "POST",
+      "path": "/shipping-quote",
+      "payload": { "weight_kg": 5, "express": true },
+      "expected_status": [200],
+      "assertions": [
+        { "field": "shipping_fee", "op": "approx", "value": 25.0 }
+      ],
+      "tags": ["shipping", "express", "reproduction"]
+    },
+    {
+      "probe_id": "quote_negative_weight",
+      "name": "Negative Weight Validation",
+      "description": "Confirm negative parcel weight is rejected with HTTP 400 or 422.",
+      "role": "regression",
+      "method": "POST",
+      "path": "/shipping-quote",
+      "payload": { "weight_kg": -2, "express": false },
+      "expected_status": [400, 422],
+      "assertions": [],
+      "tags": ["validation", "regression"]
+    }
+  ]
+}
