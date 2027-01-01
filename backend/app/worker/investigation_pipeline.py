@@ -425,6 +425,8 @@ class InvestigationPipeline:
             auto_planned_provenance: dict[str, str] = {}
             plan_res: dict[str, Any] | None = None
             from app.services.autonomous_test_planner import (
+                analyze_numeric_variation_results,
+                build_numeric_variation_probes,
                 build_validation_regression_probes,
                 extract_incident_expectations,
                 is_relevant_business_probe,
@@ -829,9 +831,11 @@ class InvestigationPipeline:
                 available_probes=active_probes,
             )
             selected_probes = [pid for pid in exp_env.output.get("selected_probe_ids", []) if pid in active_probes]
-            # Guarantee evidence-backed validation regression probes always execute alongside LLM selections
+            # Guarantee evidence-backed validation regression probes AND discoverable unaffected
+            # read-only GET diagnostic checks execute consistently alongside LLM selections.
             for pid, sp in active_probes.items():
-                if "validation_regression" in (sp.tags or []) and pid not in selected_probes:
+                tags_set = set(sp.tags or [])
+                if ("validation_regression" in tags_set or "auxiliary_readonly" in tags_set) and pid not in selected_probes:
                     selected_probes.append(pid)
 
             for h in hypothesis_rows:
@@ -885,6 +889,37 @@ class InvestigationPipeline:
 
             await self._persist_agent(inv, exp_env, [f"exp:{p}" for p in selected_probes])
             await self._audit(inv, "experiment_agent", f"Executed {len(selected_probes)} diagnostic probe(s) inside isolated container")
+
+            # ── Generic bounded numeric variation diagnostics (only on HTTP 2xx numeric mismatches) ──
+            numeric_var_analysis: dict[str, Any] | None = None
+            var_specs = build_numeric_variation_probes(
+                repro_results,
+                active_probes,
+                existing_ids=set(selected_probes),
+                max_probes=2,
+            )
+            if var_specs:
+                var_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+                for vmeta in var_specs:
+                    self.control.check()
+                    vspec = vmeta["spec"]
+                    vres = await self._blocking(run_probe_spec_in_sandbox, self.sandbox, container_id, config.expected_port, vspec)
+                    var_pairs.append((vmeta, vres))
+                    await self.evidence_mgr.store_json(
+                        inv.id, "experiments", "diagnostic_variation",
+                        f"Numeric variation: {vspec.name}",
+                        "experiment_agent", f"exp_{vspec.probe_id}.json", vres,
+                    )
+                base_res = next((r for r in repro_results if r.get("probe_id") == var_specs[0]["base_probe_id"] and r.get("outcome") == ProbeOutcome.ASSERTION_FAILED.value), None)
+                if base_res is not None:
+                    numeric_var_analysis = analyze_numeric_variation_results(base_res, var_pairs)
+                    await self.evidence_mgr.store_json(
+                        inv.id, "experiments", "numeric_variation_analysis",
+                        "Numeric Scaling vs. Offset Diagnostic Analysis",
+                        "experiment_agent", "numeric_variation_analysis.json",
+                        numeric_var_analysis,
+                    )
+                    await self._audit(inv, "experiment_agent", f"Numeric variation analysis ({numeric_var_analysis['verdict']}): {numeric_var_analysis['summary']}")
 
             # ── HYPOTHESIS EVALUATION & GENERIC CONFLICT DETECTION ──
             await self._set_stage(

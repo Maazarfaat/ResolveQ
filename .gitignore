@@ -10,8 +10,6 @@ venv/
 node_modules/
 frontend/dist/
 frontend/.vite/
-build/
-dist/
 tsconfig.tsbuildinfo
 
 # Runtime, Config & Secrets
@@ -23,8 +21,6 @@ approved_repos.json
 *.db-journal
 *.db-wal
 *.db-shm
-*.db-bak
-*.log
 evidence/
 workspaces/
 logs/
@@ -32,9 +28,6 @@ backups/
 release/
 demo/repos/
 demo/managed_deploy/
-*.mp4
-*.webm
-.antigravity/
 
 # OS / Editor
 .DS_Store

@@ -1,0 +1,56 @@
+{
+  "slug": "broken-link-recovery",
+  "label": "Broken Link Visual Recovery",
+  "investigation_id": "db64e6c3",
+  "title": "Iteration 2 Test 01 - Visual Broken Link Recovery",
+  "repository": "broken-link-recovery-fixture",
+  "mode": "repo_analysis",
+  "status": "COMPLETED",
+  "recovery_status": "ROLLBACK_SUCCESSFUL",
+  "commit_short": "47870d8781",
+  "diagnosis_summary": "Repository analysis (static-web): executed 4 automated test(s) (3 passed, 1 failed); recorded 3 finding(s) incl. 0 static indicator(s). Recovery status: AWAITING_APPROVAL \u2014 Verified safe candidate 8ee001444a awaiting explicit human approval.",
+  "initial": {
+    "commit_sha": "47870d87817480cd9c9a20613de9e685b0101026",
+    "unique_checks": 4,
+    "total_executions": 4,
+    "passed_executions": 3,
+    "failed_executions": 1,
+    "failed_unique_checks": 1,
+    "automation_errors": 0,
+    "unique_confirmed_defects": 1,
+    "supporting_findings": 2,
+    "reproduction_attempts": 1,
+    "reproduction_failures": 1,
+    "reproduced": true
+  },
+  "post_recovery": {
+    "status": "ROLLBACK_SUCCESSFUL",
+    "is_successful": true,
+    "previous_commit_sha": "47870d87817480cd9c9a20613de9e685b0101026",
+    "restored_commit_sha": "8ee001444a0546aed0cb8db012df5ac63776880f",
+    "health_ok": true,
+    "repro_fixed": true,
+    "checks_passed": 4,
+    "checks_total": 4,
+    "evidence_valid": 63,
+    "evidence_total": 63,
+    "approval_status": "APPROVED",
+    "approver_name": "maaz",
+    "executed_at": "2027-01-01T11:45:07.526403",
+    "summary": "Rollback 47870d8781 -> 8ee001444a (vstatic-web) succeeded in isolated managed deploy. Post-recovery verification passed 4/4 checks with health OK."
+  },
+  "unique_defects": [
+    {
+      "defect_id": "DEF-01",
+      "title": "Route /contact.html returned HTTP 404",
+      "route": "/contact.html",
+      "severity": "high"
+    }
+  ],
+  "supporting_finding_count": 2,
+  "requirement_coverage": null,
+  "evidence_total": 63,
+  "evidence_valid": 63,
+  "report_html_url": "/demo-showcase/broken-link-recovery/report.html",
+  "html_size_bytes": 198153
+}

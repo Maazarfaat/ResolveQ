@@ -12,6 +12,7 @@ from app.models.investigation import (
     Investigation,
     RecoveryCandidate,
 )
+from app.services.auth import Principal, require_admin
 from app.services.rollback_engine import (
     execute_verified_rollback,
     record_approval_decision,
@@ -49,6 +50,7 @@ async def approve_recovery(
     investigation_id: str,
     payload: ApprovalRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_admin),
 ):
     inv = await db.get(Investigation, investigation_id)
     if not inv:
@@ -60,7 +62,7 @@ async def approve_recovery(
             investigation=inv,
             candidate=cand,
             decision="APPROVED",
-            approver_name=payload.approver_name,
+            approver_name=principal.username if principal.user_id != "local-operator" else payload.approver_name,
             comment=payload.comment,
         )
         await db.commit()
@@ -74,6 +76,7 @@ async def reject_recovery(
     investigation_id: str,
     payload: ApprovalRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_admin),
 ):
     inv = await db.get(Investigation, investigation_id)
     if not inv:
@@ -85,7 +88,7 @@ async def reject_recovery(
             investigation=inv,
             candidate=cand,
             decision="REJECTED",
-            approver_name=payload.approver_name,
+            approver_name=principal.username if principal.user_id != "local-operator" else payload.approver_name,
             comment=payload.comment,
         )
         await db.commit()
@@ -99,6 +102,7 @@ async def execute_recovery(
     investigation_id: str,
     payload: ApprovalRequest,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_admin),
 ):
     inv = await db.get(Investigation, investigation_id)
     if not inv:

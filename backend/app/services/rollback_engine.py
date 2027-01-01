@@ -366,6 +366,7 @@ async def evaluate_recovery_candidate(
                 response_body=res.get("response_body"),
                 assertion_details=res.get("assertion_details", []),
                 duration_ms=res.get("duration_ms", 0.0),
+                evidence_id=res.get("evidence_id"),
             ))
 
         matrix, new_regressions = build_comparison_matrix(before_results, after_results, regression_specs)
@@ -969,9 +970,14 @@ async def execute_verified_rollback(
                 deploy_path,
                 browser_tests,
                 investigation_id=f"{investigation.id}-post",
+                evidence_investigation_id=investigation.id,
                 control=control,
                 evidence_mgr=evidence_mgr,
                 role="post-recovery",
+                phase="post_recovery",
+                commit_sha=applied["restored_commit"],
+                candidate_id=candidate.id,
+                screenshot_type="post_recovery_verification",
             )
             r_ids = list(repro_probe_ids or [])
             post_total = len(browser_tests)
@@ -1001,6 +1007,7 @@ async def execute_verified_rollback(
                 response_body=res.get("response_body"),
                 assertion_details=res.get("assertion_details", []),
                 duration_ms=res.get("duration_ms", 0.0),
+                evidence_id=res.get("evidence_id"),
             ))
 
         post_repro_fixed = bool(r_ids) and all(

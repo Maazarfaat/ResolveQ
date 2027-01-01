@@ -60,6 +60,7 @@ async def init_db() -> None:
             ("analysis_scope", "VARCHAR(40) NOT NULL DEFAULT 'full'"),
             ("scope_warning", "TEXT"),
             ("clarification_prompt", "TEXT"),
+            ("owner_id", "VARCHAR(36)"),
         ):
             if col_name not in inv_cols:
                 await conn.execute(text(f"ALTER TABLE investigations ADD COLUMN {col_name} {col_ddl}"))

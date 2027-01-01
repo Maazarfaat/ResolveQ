@@ -13,6 +13,7 @@ from app.ai import get_ai_provider
 from app.config import settings
 from app.database import get_db
 from app.models.investigation import Investigation, InvestigationStatus, RecoveryStatus
+from app.services.auth import Principal, get_optional_principal, require_admin
 from app.services.git_service import GitService
 from app.services.probe_engine import load_profiles
 from app.services.repo_registry import RepoRegistrationError, register_local_repository
@@ -53,8 +54,25 @@ class RegisterRepoRequest(BaseModel):
 
 
 @router.get("/system/status")
-async def system_status(db: AsyncSession = Depends(get_db)):
+async def system_status(
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
     docker_ok, sandbox_image_ready = await asyncio.to_thread(_check_docker_sync)
+
+    # In public mode, unauthenticated callers see only non-sensitive availability flags
+    if settings.public_mode and principal is None:
+        return {
+            "status": "healthy",
+            "service": "resolveq-backend",
+            "version": settings.app_version,
+            "public_mode": True,
+            "requires_auth": True,
+            "docker_available": docker_ok,
+            "sandbox_image_ready": sandbox_image_ready,
+            "ai": {"status": "PROTECTED", "ready": False, "provider": "local", "model": "protected", "message": "Sign in to access live status"},
+            "metrics": {"total_investigations": 0, "diagnosed_incidents": 0, "verified_recoveries": 0, "prevented_unsafe_rollbacks": 0, "awaiting_approval": 0},
+        }
 
     ai_info = {
         "status": "DISABLED" if not settings.ai_enabled else "UNKNOWN",
@@ -126,7 +144,13 @@ async def list_profiles():
 
 
 @router.get("/repositories")
-async def list_repositories(include_internal: bool = False):
+async def list_repositories(
+    include_internal: bool = False,
+    principal: Principal | None = Depends(get_optional_principal),
+):
+    # Never expose local repository paths or approved internal folders in public mode!
+    if settings.public_mode:
+        return {"repositories": []}
     git = GitService()
     repos = git.list_demo_repositories() if include_internal else git.list_user_repositories()
     managed_info = {}
@@ -173,7 +197,15 @@ async def inspect_github_repository(payload: GitHubInspectRequest):
 
 
 @router.post("/repositories/register", status_code=201)
-async def register_repo(payload: RegisterRepoRequest):
+async def register_repo(
+    payload: RegisterRepoRequest,
+    principal: Principal = Depends(require_admin),
+):
+    if settings.public_mode:
+        raise HTTPException(
+            status_code=403,
+            detail="Registering local filesystem repositories is disabled in public mode.",
+        )
     try:
         entry = register_local_repository(
             slug=payload.slug,

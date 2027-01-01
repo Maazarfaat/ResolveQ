@@ -16,18 +16,28 @@ import {
   X,
 } from "lucide-react";
 import {
+  SHOWCASE_ONLY,
   approveRecovery,
   cancelInvestigation,
   clarifyInvestigation,
   createInvestigation,
   eventsStreamUrl,
   executeRecovery,
+  getAuthMode,
   getDemoScenarios,
   getInvestigationBundle,
   getInvestigations,
+  getMe,
   getRepositories,
+  getShowcaseManifest,
+  getStoredToken,
   getSystemStatus,
+  loginUser,
   rejectRecovery,
+  setStoredToken,
+  type AuthModeInfo,
+  type AuthUser,
+  type ShowcaseManifest,
 } from "./lib/api";
 import { shortId } from "./lib/format";
 import type { DemoScenario } from "./lib/types";
@@ -39,8 +49,9 @@ import { HypothesisAnalysis } from "./pages/HypothesisAnalysis";
 import { EvidenceConflicts, type EvidenceSubTab } from "./pages/EvidenceConflicts";
 import { RecoveryCentre } from "./pages/RecoveryCentre";
 import { InvestigationReport } from "./pages/InvestigationReport";
+import { PublicShowcase } from "./pages/PublicShowcase";
 
-type ViewKey = "welcome" | "overview" | "new" | "live" | "hypotheses" | "evidence" | "recovery" | "report";
+type ViewKey = "welcome" | "showcase" | "login" | "overview" | "new" | "live" | "hypotheses" | "evidence" | "recovery" | "report";
 
 const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: React.ElementType }> = [
   { key: "overview", label: "Overview", icon: LayoutDashboard },
@@ -54,6 +65,8 @@ const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: React.ElementType }>
 
 const VIEW_TITLES: Record<ViewKey, string> = {
   welcome: "Welcome",
+  showcase: "Demo Showcase",
+  login: "Sign In",
   overview: "Overview",
   new: "New Investigation",
   live: "Live Investigation",
@@ -76,6 +89,87 @@ export default function App() {
   const [motionOff, setMotionOff] = useState(
     () => typeof window !== "undefined" && localStorage.getItem("resolveq-reduce-motion") === "true"
   );
+  const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [backendOffline, setBackendOffline] = useState<boolean>(SHOWCASE_ONLY);
+  const [showcaseManifest, setShowcaseManifest] = useState<ShowcaseManifest | null>(null);
+  const [loginUserIn, setLoginUserIn] = useState("");
+  const [loginPassIn, setLoginPassIn] = useState("");
+  const [loginErr, setLoginErr] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  // Detect live backend mode (local offline vs protected public mode vs read-only showcase fallback)
+  useEffect(() => {
+    let alive = true;
+    getShowcaseManifest()
+      .then((m) => { if (alive) setShowcaseManifest(m); })
+      .catch(() => {});
+
+    if (SHOWCASE_ONLY) {
+      setBackendOffline(true);
+      return;
+    }
+    getAuthMode()
+      .then(async (mode) => {
+        if (!alive) return;
+        setAuthMode(mode);
+        setBackendOffline(false);
+        if (mode.public_mode && getStoredToken()) {
+          try {
+            const me = await getMe();
+            if (alive) setAuthUser(me);
+          } catch {
+            setStoredToken(null);
+            if (alive) setAuthUser(null);
+          }
+        }
+      })
+      .catch(() => {
+        if (alive) setBackendOffline(true);
+      });
+    return () => { alive = false; };
+  }, []);
+
+  const canQueryLive = !backendOffline && (!authMode?.public_mode || Boolean(authUser));
+
+  const openWorkspace = (target: ViewKey) => {
+    if (backendOffline && showcaseManifest) {
+      setView("showcase");
+      return;
+    }
+    if (authMode?.public_mode && !authUser) {
+      setView("login");
+      return;
+    }
+    setView(target);
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginBusy(true);
+    setLoginErr(null);
+    try {
+      const res = await loginUser(loginUserIn.trim(), loginPassIn);
+      setStoredToken(res.access_token);
+      setAuthUser(res.user);
+      setLoginPassIn("");
+      qc.invalidateQueries();
+      setView("overview");
+      showToast("ok", `Signed in as ${res.user.username} (${res.user.role}).`);
+    } catch (err) {
+      setLoginErr(err instanceof Error ? err.message : "Sign-in failed.");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setStoredToken(null);
+    setAuthUser(null);
+    setSelectedId(null);
+    qc.clear();
+    setView("welcome");
+  };
 
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, { stiffness: 100, damping: 30 });
@@ -108,24 +202,28 @@ export default function App() {
   const { data: status } = useQuery({
     queryKey: ["system-status"],
     queryFn: getSystemStatus,
+    enabled: canQueryLive,
     refetchInterval: 10000,
   });
 
   const { data: reposData } = useQuery({
     queryKey: ["repositories"],
     queryFn: getRepositories,
+    enabled: canQueryLive,
     staleTime: 30000,
   });
 
   const { data: scenariosData } = useQuery({
     queryKey: ["demo-scenarios"],
     queryFn: getDemoScenarios,
+    enabled: canQueryLive,
     staleTime: 60000,
   });
 
   const { data: invList } = useQuery({
     queryKey: ["investigations"],
     queryFn: getInvestigations,
+    enabled: canQueryLive,
     refetchInterval: 4000,
   });
 
@@ -140,13 +238,13 @@ export default function App() {
   const { data: bundle, refetch: refetchBundle } = useQuery({
     queryKey: ["investigation-bundle", selectedId],
     queryFn: () => getInvestigationBundle(selectedId!),
-    enabled: Boolean(selectedId),
+    enabled: canQueryLive && Boolean(selectedId),
     refetchInterval: 2500,
   });
 
   // Live SSE updates
   useEffect(() => {
-    if (!selectedId) return;
+    if (!canQueryLive || !selectedId) return;
     const es = new EventSource(eventsStreamUrl(selectedId));
     const refresh = () => {
       qc.invalidateQueries({ queryKey: ["investigation-bundle", selectedId] });
@@ -288,6 +386,44 @@ export default function App() {
 
   const systemOk = Boolean(status?.docker_available && status?.ai?.ready);
 
+  if (view === "showcase" && showcaseManifest) {
+    return (
+      <PublicShowcase
+        manifest={showcaseManifest}
+        onBackWelcome={() => setView("welcome")}
+        onOpenLogin={!backendOffline && authMode?.public_mode ? () => setView("login") : undefined}
+      />
+    );
+  }
+
+  if (view === "login") {
+    return (
+      <div style={{ minHeight: "100vh", background: "var(--paper)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
+        <form onSubmit={handleLoginSubmit} className="panel panel-pad" style={{ width: "100%", maxWidth: 420 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+            <img src="/favicon.svg" alt="" width={28} height={28} />
+            <strong style={{ fontSize: 18 }}>ResolveQ Sign In</strong>
+          </div>
+          <p className="muted" style={{ fontSize: 12, marginBottom: 16 }}>
+            This backend runs in protected public mode. Sign in to run isolated GitHub investigations or access your private reports.
+          </p>
+          <label className="field-label" htmlFor="rq-login-user">Username</label>
+          <input id="rq-login-user" value={loginUserIn} onChange={(e) => setLoginUserIn(e.target.value)} required autoComplete="username" style={{ marginBottom: 12 }} />
+          <label className="field-label" htmlFor="rq-login-pass">Password</label>
+          <input id="rq-login-pass" type="password" value={loginPassIn} onChange={(e) => setLoginPassIn(e.target.value)} required autoComplete="current-password" style={{ marginBottom: 12 }} />
+          {loginErr && <div className="banner-bad" style={{ marginBottom: 12, padding: "8px 12px" }}><p style={{ fontSize: 12, margin: 0 }}>{loginErr}</p></div>}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="submit" className="button primary" disabled={loginBusy}>{loginBusy ? "Signing in…" : "Sign in"}</button>
+            {showcaseManifest && (
+              <button type="button" className="button secondary" onClick={() => setView("showcase")}>Read-only demo</button>
+            )}
+            <button type="button" className="button secondary" onClick={() => setView("welcome")}>Back</button>
+          </div>
+        </form>
+      </div>
+    );
+  }
+
   if (view === "welcome") {
     return (
       <>
@@ -295,8 +431,8 @@ export default function App() {
         {!motionOff && <motion.div className="scroll-progress" style={{ scaleX }} />}
         <main id="main">
           <Welcome
-            onStartInvestigation={() => setView("new")}
-            onViewDashboard={() => setView("overview")}
+            onStartInvestigation={() => openWorkspace("new")}
+            onViewDashboard={() => openWorkspace("overview")}
           />
         </main>
       </>
@@ -432,9 +568,14 @@ export default function App() {
             <strong>{VIEW_TITLES[view]}</strong>
           </div>
           <div>
+            {authMode?.public_mode && authUser && (
+              <button type="button" className="button secondary sm" onClick={handleLogout} style={{ marginRight: 8 }}>
+                Sign out ({authUser.username})
+              </button>
+            )}
             <span className="environment">
               <i className={`live-dot ${systemOk ? "" : "offline"}`} />
-              Local environment
+              {authMode?.public_mode ? "Protected public host" : "Local environment"}
             </span>
             <button
               className="quick-add"

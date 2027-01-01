@@ -1,0 +1,60 @@
+# ResolveQ Standalone Python + Browser Sandbox (ZERO external sibling image dependencies)
+# Build from ResolveQ root:
+#   docker build -f sandbox/Dockerfile.python-browser.standalone -t resolveq-sandbox-python-browser:standalone .
+FROM python:3.13-slim
+
+LABEL resolveq.hardening="1" \
+      resolveq.standalone="true" \
+      resolveq.browser="playwright" \
+      resolveq.runtime="python-browser"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/resolveq/browsers
+
+# Install OS libraries required BEFORE invoking Playwright CLI.
+# Playwright >=1.6x ships a Node.js driver that links against libatomic.so.1;
+# installing libatomic1 (plus libstdc++6, libgcc-s1, ca-certificates) here prevents exit code 127
+# during `playwright install --with-deps chromium` on minimal Debian slim images.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl \
+        git \
+        ca-certificates \
+        libatomic1 \
+        libstdc++6 \
+        libgcc-s1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Dedicated isolated venv for ResolveQ browser automation (unprivileged runtime user 10002)
+# Verify Playwright CLI boots cleanly with libatomic1 present before installing Chromium + deps.
+RUN python -m venv /opt/resolveq/venv \
+    && /opt/resolveq/venv/bin/pip install --no-cache-dir \
+        "playwright>=1.49.0" \
+        "pydantic>=2.0.0" \
+        "httpx>=0.27.0" \
+    && /opt/resolveq/venv/bin/playwright --version \
+    && /opt/resolveq/venv/bin/playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+
+# Common Python app runtime deps (FastAPI apps can run offline inside loopback sandbox)
+RUN pip install --no-cache-dir \
+        "fastapi>=0.115.0" \
+        "uvicorn>=0.30.0" \
+        "pydantic>=2.0.0" \
+        "httpx>=0.27.0" \
+        "pytest>=8.0.0"
+
+COPY backend/resolveq_browser /opt/resolveq/lib/resolveq_browser
+
+RUN /opt/resolveq/venv/bin/python -c "import site,pathlib; pathlib.Path(site.getsitepackages()[0], 'resolveq.pth').write_text('/opt/resolveq/lib')" \
+    && groupadd -g 10001 resolveq && useradd -m -u 10001 -g resolveq resolveq \
+    && groupadd -g 10002 browser && useradd -m -u 10002 -g browser browser \
+    && mkdir -p /workspace /tmp/resolveq /discovery \
+    && chown -R resolveq:resolveq /workspace /tmp/resolveq \
+    && chown -R browser:browser /discovery \
+    && chmod -R a+rX,go-w /opt/resolveq
+
+WORKDIR /workspace
+USER 10001:10001
+CMD ["sleep", "600"]

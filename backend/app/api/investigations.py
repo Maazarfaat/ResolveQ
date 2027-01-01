@@ -33,6 +33,14 @@ from app.models.investigation import (
     Repository,
     TestResult,
 )
+from app.services.auth import (
+    Principal,
+    ensure_investigation_access,
+    execution_queue,
+    get_optional_principal,
+    rate_limiter,
+    require_principal,
+)
 from app.services.event_bus import event_bus
 from app.services.evidence_manager import EvidenceManager
 from app.services.git_service import GitService, InvalidRepositoryError, normalize_github_url
@@ -85,7 +93,10 @@ def _serialize_model(obj: Any) -> dict[str, Any]:
 
 async def _launch_pipeline(investigation_id: str) -> None:
     control = controls.setdefault(investigation_id, RunControl(settings.investigation_timeout))
+    acquired = False
     try:
+        await execution_queue.acquire()
+        acquired = True
         async with async_session() as db:
             inv = await db.get(Investigation, investigation_id)
             if inv and inv.status not in InvestigationStatus.TERMINAL:
@@ -96,6 +107,8 @@ async def _launch_pipeline(investigation_id: str) -> None:
     except Exception:
         logger.exception("Pipeline task crashed for %s", investigation_id)
     finally:
+        if acquired:
+            execution_queue.release()
         control.done.set()
         controls.pop(investigation_id, None)
 
@@ -105,18 +118,44 @@ async def create_investigation(
     payload: CreateInvestigationRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_principal),
 ):
     git = GitService()
     target_input = (payload.github_url or payload.repo_slug or "").strip()
     if not target_input:
         raise HTTPException(status_code=400, detail="Provide a GitHub repository URL or select an approved local repository.")
 
+    # Public mode strictly restricts execution to validated public GitHub repositories,
+    # enforces per-user rate limits, and caps concurrent/queued Docker runs.
+    if settings.public_mode:
+        if not rate_limiter.allow(
+            f"create_inv:{principal.user_id}",
+            limit=settings.rate_limit_investigations_per_hour,
+            window_seconds=3600.0,
+        ):
+            raise HTTPException(status_code=429, detail="Hourly investigation creation limit reached.")
+        if not (payload.github_url or "").strip().lower().startswith("https://github.com/"):
+            raise HTTPException(
+                status_code=403,
+                detail="Public mode accepts only public https://github.com/<owner>/<repo> repositories. Local repositories are disabled.",
+            )
+        if not execution_queue.try_enqueue():
+            raise HTTPException(
+                status_code=429,
+                detail="Investigation queue is full. Please wait for the active sandbox run to complete.",
+            )
+
     gh_meta: dict[str, str] | None = None
     try:
         source_type, local_path = git.resolve_source_path(target_input)
         if source_type == "github":
             gh_meta = normalize_github_url(target_input)
+        elif settings.public_mode:
+            execution_queue.cancel_queued()
+            raise HTTPException(status_code=403, detail="Local repositories are disabled in public mode.")
     except InvalidRepositoryError as exc:
+        if settings.public_mode:
+            execution_queue.cancel_queued()
         raise HTTPException(status_code=400, detail=str(exc))
 
     if payload.mode == "report_incident" and len((payload.incident_description or "").strip()) < 5:
@@ -244,6 +283,7 @@ async def create_investigation(
         profile_id=payload.profile_id if payload.profile_id not in ("auto", "") else None,
         custom_probe_spec=custom_spec_dict,
         max_recovery_candidates=payload.max_recovery_candidates,
+        owner_id=principal.user_id if settings.public_mode else None,
         progress={k: "pending" for k in (
             ("clone", "inspect", "static", "sandbox", "discovery", "functional_tests", "findings")
             if payload.mode == "repo_analysis"
@@ -260,11 +300,22 @@ async def create_investigation(
 
 
 @router.get("")
-async def list_investigations(limit: int = 50, offset: int = 0, db: AsyncSession = Depends(get_db)):
+async def list_investigations(
+    limit: int = 50,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_principal),
+):
+    stmt = select(Investigation)
+    if settings.public_mode and not principal.is_admin:
+        from app.services.auth import _showcase_allowlist
+        allow = _showcase_allowlist()
+        if allow:
+            stmt = stmt.where((Investigation.owner_id == principal.user_id) | (Investigation.id.in_(allow)))
+        else:
+            stmt = stmt.where(Investigation.owner_id == principal.user_id)
     rows = (
-        await db.execute(
-            select(Investigation).order_by(desc(Investigation.created_at)).offset(offset).limit(limit)
-        )
+        await db.execute(stmt.order_by(desc(Investigation.created_at)).offset(offset).limit(limit))
     ).scalars().all()
     return {"investigations": [_serialize_model(r) for r in rows], "total": len(rows)}
 
@@ -287,6 +338,13 @@ async def _load_bundle(investigation_id: str, db: AsyncSession) -> dict[str, Any
     findings = (await db.execute(select(Finding).where(Finding.investigation_id == investigation_id).order_by(desc(Finding.created_at)))).scalars().all()
 
     from app.services.hypothesis_engine import build_evidence_matrix
+    from app.services.report_insights import (
+        build_api_visual_comparisons,
+        build_source_code_evidence,
+        ground_ai_explanations,
+        group_findings_into_defects,
+        separate_investigation_and_recovery_metrics,
+    )
 
     ev_mgr = EvidenceManager(db)
     ev_out = []
@@ -358,6 +416,21 @@ async def _load_bundle(investigation_id: str, db: AsyncSession) -> dict[str, Any
         except Exception:
             test_plan = None
 
+    # Load verified execution stage timings (read-only) when stored
+    stage_timings: dict[str, Any] | None = None
+    st_ev = next(
+        (e for e in reversed(evidence) if e.kind == "stage_timings" or (e.rel_path or "").endswith("stage_timings.json")),
+        None,
+    )
+    if st_ev is not None:
+        try:
+            raw_st = ev_mgr.read_verified_bytes(st_ev)
+            parsed_st = json.loads(raw_st.decode("utf-8"))
+            if isinstance(parsed_st, dict):
+                stage_timings = parsed_st
+        except Exception:
+            stage_timings = None
+
     # Isolated per-investigation managed deployment state (read-only inspection)
     managed_deployment: dict[str, Any] | None = None
     try:
@@ -380,24 +453,74 @@ async def _load_bundle(investigation_id: str, db: AsyncSession) -> dict[str, Any
     except Exception:
         managed_deployment = None
 
+    inv_ser = _serialize_model(inv)
+    agents_ser = [_serialize_model(a) for a in agents]
+    hyps_ser = [_serialize_model(h) for h in hypotheses]
+    tests_ser = [_serialize_model(t) for t in test_results]
+    conflicts_ser = [_serialize_model(c) for c in conflicts]
+    cands_ser = [_serialize_model(rc) for rc in candidates]
+    apprs_ser = [_serialize_model(ra) for ra in approvals]
+    recs_ser = [_serialize_model(rr) for rr in recovery_results]
+    audit_ser = [_serialize_model(ae) for ae in audit_events]
+    findings_ser = [_serialize_model(f) for f in findings]
+
+    defect_summary = group_findings_into_defects(findings_ser, commit_sha=inv.current_commit_sha)
+    api_comparisons = build_api_visual_comparisons(
+        test_results=tests_ser,
+        candidates=cands_ser,
+        recovery_results=recs_ser,
+    )
+    source_evidence = build_source_code_evidence(
+        inv=inv_ser,
+        defect_groups=defect_summary["unique_defects"],
+        candidates=cands_ser,
+        recovery_results=recs_ser,
+    )
+    req_cov = (inv_ser.get("verification_audit") or {}).get("requirement_coverage") or {}
+    ai_grounding = ground_ai_explanations(
+        inv=inv_ser,
+        agents=agents_ser,
+        hypotheses=hyps_ser,
+        defect_groups=defect_summary["unique_defects"],
+        api_comparisons=api_comparisons,
+        req_cov=req_cov,
+        recovery_results=recs_ser,
+    )
+    phase_metrics = separate_investigation_and_recovery_metrics(
+        inv=inv_ser,
+        tests=tests_ser,
+        defect_summary=defect_summary,
+        evidence=ev_out,
+        recovery_results=recs_ser,
+        approvals=apprs_ser,
+    )
+
     return {
-        "investigation": _serialize_model(inv),
-        "agents": [_serialize_model(a) for a in agents],
-        "hypotheses": [_serialize_model(h) for h in hypotheses],
+        "investigation": inv_ser,
+        "agents": agents_ser,
+        "hypotheses": hyps_ser,
         "experiments": [_serialize_model(ex) for ex in experiments],
-        "test_results": [_serialize_model(t) for t in test_results],
+        "test_results": tests_ser,
         "evidence": ev_out,
-        "conflicts": [_serialize_model(c) for c in conflicts],
-        "recovery_candidates": [_serialize_model(rc) for rc in candidates],
-        "recovery_approvals": [_serialize_model(ra) for ra in approvals],
-        "recovery_results": [_serialize_model(rr) for rr in recovery_results],
-        "audit_events": [_serialize_model(ae) for ae in audit_events],
-        "findings": [_serialize_model(f) for f in findings],
+        "conflicts": conflicts_ser,
+        "recovery_candidates": cands_ser,
+        "recovery_approvals": apprs_ser,
+        "recovery_results": recs_ser,
+        "audit_events": audit_ser,
+        "findings": findings_ser,
         "evidence_matrix": evidence_matrix,
         "timing_breakdown": timing_breakdown,
+        "stage_timings": stage_timings,
         "repository_commits": repository_commits,
         "test_plan": test_plan,
         "managed_deployment": managed_deployment,
+        "insights": {
+            "defect_summary": defect_summary,
+            "api_comparisons": api_comparisons,
+            "source_evidence": source_evidence,
+            "ai_grounding": ai_grounding,
+            "phase_metrics": phase_metrics,
+        },
     }
 
 
@@ -414,12 +537,16 @@ async def clarify_investigation(
     payload: ClarifyInvestigationRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_principal),
 ):
     """Continue a NEEDS_CLARIFICATION investigation by launching a fresh linked run
     (preserving the original investigation and evidence intact)."""
     orig = await db.get(Investigation, investigation_id)
     if not orig:
         raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(orig, principal)
+    if settings.public_mode and not execution_queue.try_enqueue():
+        raise HTTPException(status_code=429, detail="Investigation queue is full. Please wait.")
 
     op_clause = ""
     if payload.selected_path:
@@ -449,6 +576,7 @@ async def clarify_investigation(
         auto_evaluate_recovery=orig.auto_evaluate_recovery,
         profile_id=orig.profile_id,
         max_recovery_candidates=orig.max_recovery_candidates,
+        owner_id=principal.user_id if settings.public_mode else orig.owner_id,
         progress={k: "pending" for k in ("sandbox", "reproduction", "hypotheses", "experiments", "verification", "recovery_eval")},
     )
     db.add(new_inv)
@@ -461,23 +589,41 @@ async def clarify_investigation(
 
 
 @router.get("/{investigation_id}")
-async def get_investigation(investigation_id: str, db: AsyncSession = Depends(get_db)):
+async def get_investigation(
+    investigation_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
+    inv = await db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     return await _load_bundle(investigation_id, db)
 
 
 @router.get("/{investigation_id}/events")
-async def stream_events(investigation_id: str, db: AsyncSession = Depends(get_db)):
+async def stream_events(
+    investigation_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_principal),
+):
     inv = await db.get(Investigation, investigation_id)
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal)
     return EventSourceResponse(event_bus.subscribe(investigation_id))
 
 
 @router.post("/{investigation_id}/cancel")
-async def cancel_investigation(investigation_id: str, db: AsyncSession = Depends(get_db)):
+async def cancel_investigation(
+    investigation_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal = Depends(require_principal),
+):
     inv = await db.get(Investigation, investigation_id)
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal)
     if inv.status in InvestigationStatus.TERMINAL:
         return _serialize_model(inv)
     inv.cancellation_requested = True
@@ -498,10 +644,15 @@ async def cancel_investigation(investigation_id: str, db: AsyncSession = Depends
 
 
 @router.get("/{investigation_id}/findings")
-async def list_findings(investigation_id: str, db: AsyncSession = Depends(get_db)):
+async def list_findings(
+    investigation_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
     inv = await db.get(Investigation, investigation_id)
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     rows = (
         await db.execute(
             select(Finding).where(Finding.investigation_id == investigation_id).order_by(desc(Finding.created_at))
@@ -511,13 +662,30 @@ async def list_findings(investigation_id: str, db: AsyncSession = Depends(get_db
 
 
 @router.get("/{investigation_id}/evidence")
-async def list_evidence(investigation_id: str, db: AsyncSession = Depends(get_db)):
+async def list_evidence(
+    investigation_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
+    inv = await db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     bundle = await _load_bundle(investigation_id, db)
     return {"investigation_id": investigation_id, "evidence": bundle["evidence"]}
 
 
 @router.get("/{investigation_id}/evidence/{evidence_id}")
-async def download_evidence(investigation_id: str, evidence_id: str, db: AsyncSession = Depends(get_db)):
+async def download_evidence(
+    investigation_id: str,
+    evidence_id: str,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
+    inv = await db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     row = await db.get(Evidence, evidence_id)
     if not row or row.investigation_id != investigation_id:
         raise HTTPException(status_code=404, detail="Evidence item not found")
@@ -537,7 +705,16 @@ async def download_evidence(investigation_id: str, evidence_id: str, db: AsyncSe
 
 
 @router.get("/{investigation_id}/report")
-async def get_report_json(investigation_id: str, download: bool = False, db: AsyncSession = Depends(get_db)):
+async def get_report_json(
+    investigation_id: str,
+    download: bool = False,
+    db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
+):
+    inv = await db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     bundle = await _load_bundle(investigation_id, db)
     report = InvestigationReportGenerator.generate_json(bundle)
     headers = {}
@@ -551,11 +728,21 @@ async def get_report_html(
     investigation_id: str,
     download: bool = False,
     print_mode: bool = False,
+    include_screenshots: bool = False,
     db: AsyncSession = Depends(get_db),
+    principal: Principal | None = Depends(get_optional_principal),
 ):
+    inv = await db.get(Investigation, investigation_id)
+    if not inv:
+        raise HTTPException(status_code=404, detail="Investigation not found")
+    ensure_investigation_access(inv, principal, allow_showcase_read=True)
     bundle = await _load_bundle(investigation_id, db)
     report = InvestigationReportGenerator.generate_json(bundle)
-    html_text = InvestigationReportGenerator.generate_html(report, auto_print=print_mode)
+    html_text = InvestigationReportGenerator.generate_html(
+        report,
+        auto_print=print_mode,
+        include_screenshots=include_screenshots,
+    )
     headers = {}
     if download:
         headers["Content-Disposition"] = f'attachment; filename="resolveq-report-{investigation_id[:8]}.html"'

@@ -29,9 +29,10 @@ export const STATUS_LABELS: Record<string, string> = {
   APPROVED: "Approved",
   REJECTED: "Rejected",
   ROLLBACK_SUCCESSFUL: "Recovery successful",
-  ROLLBACK_BLOCKED: "Rollback blocked",
+  ROLLBACK_BLOCKED: "Recovery blocked because required checks failed",
   ALREADY_AT_TARGET: "Already at target",
   INSUFFICIENT_REGRESSION_COVERAGE: "Insufficient coverage",
+  INSUFFICIENT_INVESTIGATION_COVERAGE: "Some requirements could not be fully verified",
   POST_RECOVERY_FAILED: "Post-recovery failed",
 
   PROPOSED: "Proposed",
@@ -197,8 +198,9 @@ export function humanProbe(probeId: string, fallbackName?: string): string {
   return PROBE_LABELS[probeId] || fallbackName || probeId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function formatDuration(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || Number.isNaN(ms)) return "—";
+export function formatDuration(ms: number | null | undefined, allowUnavailable = false): string {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return allowUnavailable ? "Timing unavailable" : "—";
+  if (ms === 0 && allowUnavailable) return "Timing unavailable";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(1)}s`;

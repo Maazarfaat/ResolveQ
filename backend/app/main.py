@@ -6,14 +6,17 @@ import logging
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from app.api.auth import router as auth_router
 from app.api.investigations import router as investigations_router
 from app.api.recovery import router as recovery_router
 from app.api.system import router as system_router
 from app.config import settings
-from app.database import init_db
+from app.database import async_session, init_db
+from app.services.auth import rate_limiter, seed_configured_users
 from app.worker.control import controls
 from app.worker.recovery import recover_interrupted_investigations
 
@@ -44,6 +47,8 @@ async def lifespan(_app: FastAPI):
     logger = logging.getLogger("resolveq")
     logger.info("ResolveQ Backend starting on %s:%s", settings.host, settings.backend_port)
     await init_db()
+    async with async_session() as db:
+        await seed_configured_users(db)
     await recover_interrupted_investigations()
     try:
         yield
@@ -63,20 +68,46 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+def _build_allowed_origins() -> list[str]:
+    origins = [
         "http://localhost:3001",
         "http://127.0.0.1:3001",
         f"http://localhost:{settings.frontend_port}",
         f"http://127.0.0.1:{settings.frontend_port}",
-    ],
+    ]
+    extra = getattr(settings, "cors_allowed_origins", "") or ""
+    for raw in extra.split(","):
+        origin = raw.strip().rstrip("/")
+        # Explicitly reject wildcard origins to avoid unrestricted CORS!
+        if origin and origin != "*" and origin.startswith(("http://", "https://")):
+            if origin not in origins:
+                origins.append(origin)
+    return origins
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_build_allowed_origins(),
     allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def security_and_rate_limit_middleware(request: Request, call_next):
+    if settings.public_mode and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+        client_ip = request.headers.get("CF-Connecting-IP") or (request.client.host if request.client else "unknown")
+        if not rate_limiter.allow(f"api:{client_ip}", limit=settings.rate_limit_requests_per_min, window_seconds=60.0):
+            return JSONResponse(status_code=429, content={"detail": "Rate limit exceeded. Please slow down."})
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+app.include_router(auth_router)
 app.include_router(system_router)
 app.include_router(investigations_router)
 app.include_router(recovery_router)

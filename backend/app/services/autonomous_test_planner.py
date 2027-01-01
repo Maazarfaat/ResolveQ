@@ -883,6 +883,231 @@ def build_readonly_regression_probes(
     return out
 
 
+def build_numeric_variation_probes(
+    repro_results: list[dict[str, Any]],
+    active_probes: dict[str, ProbeSpec],
+    *,
+    existing_ids: set[str] | None = None,
+    max_probes: int = 2,
+) -> list[dict[str, Any]]:
+    """Generate bounded, schema-valid positive numeric input variation probes (generic).
+
+    Triggered ONLY when a reproduction probe fails with an HTTP 2xx numeric mismatch on a
+    POST/PUT/PATCH endpoint with a positive numeric input field. Used strictly as isolated
+    diagnostic experiments to distinguish proportional/multiplier defects from constant-offset
+    defects or validation failures. Never hardcodes endpoint paths, field names, or quantities,
+    and never counts as rollback regression coverage (role="diagnostic").
+    """
+    seen = set(existing_ids or set()) | set(active_probes.keys())
+    out: list[dict[str, Any]] = []
+
+    for res in repro_results:
+        if str(res.get("outcome") or "").upper() != "ASSERTION_FAILED":
+            continue
+        http_st = res.get("http_status")
+        if not (isinstance(http_st, int) and 200 <= http_st < 300):
+            continue
+        pid = str(res.get("probe_id") or "")
+        base_spec = active_probes.get(pid)
+        if base_spec is None or base_spec.method.upper() not in ("POST", "PUT", "PATCH"):
+            continue
+        if not isinstance(base_spec.payload, dict):
+            continue
+
+        # Confirm at least one numeric assertion mismatch occurred in response
+        numeric_mismatch_fields: list[tuple[str, float, float]] = []
+        for d in (res.get("assertion_details") or []):
+            if not isinstance(d, dict) or d.get("passed"):
+                continue
+            exp_v, act_v = d.get("expected"), d.get("actual")
+            fld = str(d.get("field") or "").strip()
+            if (
+                fld
+                and isinstance(exp_v, (int, float)) and not isinstance(exp_v, bool)
+                and isinstance(act_v, (int, float)) and not isinstance(act_v, bool)
+                and exp_v != act_v
+            ):
+                numeric_mismatch_fields.append((fld, float(exp_v), float(act_v)))
+        if not numeric_mismatch_fields:
+            continue
+
+        # Select the first positive numeric input field whose value matches (or scales with) an expected mismatch
+        target_key: str | None = None
+        base_val: int | None = None
+        for k, v in base_spec.payload.items():
+            if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 1000:
+                if any(abs(exp_v - v) < 1e-6 for _, exp_v, _ in numeric_mismatch_fields):
+                    target_key, base_val = k, v
+                    break
+        if target_key is None:
+            for k, v in base_spec.payload.items():
+                if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 1000:
+                    target_key, base_val = k, v
+                    break
+        if target_key is None or base_val is None:
+            continue
+
+        # Bounded safe variations around base_val (avoiding negative/zero/huge values)
+        candidates: list[int] = []
+        if base_val >= 2:
+            half = max(1, base_val // 2)
+            if half != base_val:
+                candidates.append(half)
+        alt_up = min(1000, max(base_val + 1, base_val + max(1, base_val // 2)))
+        if alt_up != base_val and alt_up not in candidates:
+            candidates.append(alt_up)
+        if not candidates:
+            candidates.append(base_val + 1)
+
+        for idx, new_val in enumerate(candidates[:max_probes], start=1):
+            new_pid = f"diag_num_var_{idx}"
+            while new_pid in seen:
+                idx += 1
+                new_pid = f"diag_num_var_{idx}"
+            seen.add(new_pid)
+            mutated = dict(base_spec.payload)
+            mutated[target_key] = new_val
+            spec = ProbeSpec(
+                probe_id=new_pid,
+                name=f"Diagnostic numeric variation: {base_spec.path} ({target_key}={new_val})",
+                description=(
+                    f"Bounded schema-valid diagnostic input variation on {base_spec.method} {base_spec.path} "
+                    f"varying '{target_key}' from {base_val} to {new_val} to test scaling vs offset behaviour."
+                ),
+                role="diagnostic",
+                method=base_spec.method,
+                path=base_spec.path,
+                query=base_spec.query,
+                payload=mutated,
+                expected_status=[200, 201, 202, 400, 422],
+                assertions=[],
+                tags=["auto_planned", "numeric_variation", "provenance:diagnostic_variation"],
+            )
+            out.append({
+                "spec": spec,
+                "base_probe_id": pid,
+                "varied_field": target_key,
+                "base_input": base_val,
+                "varied_input": new_val,
+                "mismatch_fields": [f for f, _, _ in numeric_mismatch_fields],
+                "provenance": "diagnostic_variation",
+                "rationale": (
+                    f"Tests whether the observed mismatch on {', '.join(f for f, _, _ in numeric_mismatch_fields[:2])} "
+                    f"scales proportionally or shifts by a constant offset when '{target_key}' varies."
+                ),
+            })
+        break  # One failing numeric reproduction endpoint per diagnostic wave
+
+    return out
+
+
+def analyze_numeric_variation_results(
+    base_result: dict[str, Any],
+    variation_entries: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> dict[str, Any]:
+    """Evaluate bounded numeric input variation outputs deterministically.
+
+    Returns pattern classification per mismatched output field:
+    - 'proportional_multiplier' (e.g. output == k * input across >=2 distinct inputs, k != 1)
+    - 'constant_offset' (e.g. output - input == c across >=2 distinct inputs, c != 0)
+    - 'validation_or_availability' (variation hit HTTP 4xx/5xx)
+    - 'inconclusive' (insufficient consistent observations)
+    """
+    base_payload = base_result.get("request_payload") if isinstance(base_result.get("request_payload"), dict) else {}
+    base_body = base_result.get("response_body") if isinstance(base_result.get("response_body"), dict) else {}
+    if not variation_entries or not base_payload or not base_body:
+        return {"verdict": "inconclusive", "fields": [], "summary": "Insufficient numeric variation observations."}
+
+    varied_field = str(variation_entries[0][0].get("varied_field") or "")
+    target_fields = list(variation_entries[0][0].get("mismatch_fields") or [])
+    if not varied_field or not target_fields:
+        return {"verdict": "inconclusive", "fields": [], "summary": "No varied field or target output field identified."}
+
+    base_in = base_payload.get(varied_field)
+    if not isinstance(base_in, (int, float)) or isinstance(base_in, bool) or base_in <= 0:
+        return {"verdict": "inconclusive", "fields": [], "summary": "Base input value is not a positive number."}
+
+    # Collect (input_val, response_body) pairs across valid HTTP 2xx runs
+    samples: list[tuple[float, dict[str, Any]]] = [(float(base_in), base_body)]
+    non_2xx = 0
+    for meta, res in variation_entries:
+        hs = res.get("http_status")
+        body = res.get("response_body")
+        vin = meta.get("varied_input")
+        if isinstance(hs, int) and 200 <= hs < 300 and isinstance(body, dict) and isinstance(vin, (int, float)):
+            if all(abs(existing_in - float(vin)) > 1e-6 for existing_in, _ in samples):
+                samples.append((float(vin), body))
+        else:
+            non_2xx += 1
+
+    field_analyses: list[dict[str, Any]] = []
+    for fld in target_fields:
+        pts: list[tuple[float, float]] = []
+        for x, b in samples:
+            y = b.get(fld)
+            if isinstance(y, (int, float)) and not isinstance(y, bool):
+                pts.append((x, float(y)))
+        if len(pts) < 2:
+            field_analyses.append({
+                "field": fld,
+                "pattern": "inconclusive",
+                "points": pts,
+                "note": "Fewer than 2 valid numeric samples collected.",
+            })
+            continue
+
+        ratios = [y / x for x, y in pts if x != 0]
+        diffs = [y - x for x, y in pts]
+        ratio_const = len(ratios) >= 2 and (max(ratios) - min(ratios)) <= 0.01
+        diff_const = len(diffs) >= 2 and (max(diffs) - min(diffs)) <= 0.01
+        avg_ratio = round(sum(ratios) / len(ratios), 4) if ratios else None
+        avg_diff = round(sum(diffs) / len(diffs), 4) if diffs else None
+
+        if ratio_const and avg_ratio is not None and abs(avg_ratio - 1.0) > 0.01:
+            field_analyses.append({
+                "field": fld,
+                "pattern": "proportional_multiplier",
+                "multiplier": avg_ratio,
+                "points": [{"input": x, "output": y} for x, y in pts],
+                "note": f"Across {len(pts)} distinct '{varied_field}' inputs, '{fld}' scaled consistently by {avg_ratio:g}x.",
+            })
+        elif diff_const and avg_diff is not None and abs(avg_diff) > 0.01:
+            field_analyses.append({
+                "field": fld,
+                "pattern": "constant_offset",
+                "offset": avg_diff,
+                "points": [{"input": x, "output": y} for x, y in pts],
+                "note": f"Across {len(pts)} distinct '{varied_field}' inputs, '{fld}' differed consistently by {avg_diff:+g}.",
+            })
+        else:
+            field_analyses.append({
+                "field": fld,
+                "pattern": "inconclusive",
+                "points": [{"input": x, "output": y} for x, y in pts],
+                "note": f"Observed outputs across {len(pts)} inputs did not fit a single multiplier or constant offset.",
+            })
+
+    strong = [fa for fa in field_analyses if fa["pattern"] in ("proportional_multiplier", "constant_offset")]
+    if strong:
+        verdict = strong[0]["pattern"]
+        summary = " ".join(fa["note"] for fa in strong)
+    elif non_2xx > 0 and len(samples) < 2:
+        verdict = "validation_or_availability"
+        summary = f"Variation probe(s) returned non-2xx status ({non_2xx} run(s)); may indicate stock/availability or validation limits."
+    else:
+        verdict = "inconclusive"
+        summary = "Numeric variation experiments did not establish a single consistent scaling or offset relationship."
+
+    return {
+        "verdict": verdict,
+        "varied_field": varied_field,
+        "samples_collected": len(samples),
+        "non_2xx_variations": non_2xx,
+        "fields": field_analyses,
+        "summary": summary,
+    }
+
+
 async def plan_autonomous_probes(
     provider: AIProvider | None,
     *,

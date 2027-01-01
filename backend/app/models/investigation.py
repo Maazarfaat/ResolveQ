@@ -56,6 +56,17 @@ class RecoveryStatus:
     HUMAN_INTERVENTION_REQUIRED = "HUMAN_INTERVENTION_REQUIRED"
 
 
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    username: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(256), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="user", nullable=False)  # "user" | "admin"
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+
 class Repository(Base):
     __tablename__ = "repositories"
 
@@ -158,6 +169,7 @@ class Investigation(Base):
     analysis_scope: Mapped[str] = mapped_column(String(40), default="full")
     scope_warning: Mapped[str | None] = mapped_column(Text, nullable=True)
     clarification_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
 
 

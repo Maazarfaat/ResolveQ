@@ -102,10 +102,31 @@ def _populate_hypothesis_matrix(
     hyp_rows: list[Hypothesis],
     exec_results: list[dict[str, Any]],
     reproduced: bool,
+    requirements: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Populate genuine Hypothesis-vs-Experiment matrix cells strictly from executed results."""
+    """Populate genuine Hypothesis-vs-Experiment matrix cells strictly from executed results.
+
+    Evidence relevance safeguards:
+    - Any test linked to a PARTIALLY_VERIFIED, NOT_EXECUTED, UNSUPPORTED, or INCONCLUSIVE
+      requirement MUST remain INCONCLUSIVE (never CONTRADICTING a broad hypothesis).
+    - Passing persistence/reload/layout tests MUST NOT contradict unrelated calculation,
+      tile-merging, scoring, initialization, or directional-movement hypotheses.
+    """
+    test_req_statuses: dict[str, set[str]] = {}
+    for req in (requirements or []):
+        r_st = str(req.get("status") or "").upper()
+        for tid in (req.get("linked_test_ids") or []):
+            test_req_statuses.setdefault(str(tid), set()).add(r_st)
+
+    _PERSIST_TOKS = {"persist", "persistence", "reload", "refresh", "storage", "localstorage", "saved"}
+    _LOGIC_HYP_TOKS = {"merge", "merging", "score", "scoring", "tile", "tiles", "calculation", "calculate", "math", "direction", "directional", "move", "movement", "spawn", "init", "initialize", "initialization", "arrow"}
+    _INCOMPLETE_REQ_STATES = {"PARTIALLY_VERIFIED", "NOT_EXECUTED", "UNSUPPORTED", "INCONCLUSIVE"}
+
     for h in hyp_rows:
-        h_toks = _toks(f"{h.title or ''} {h.causal_claim or ''} {h.explanation or ''} {h.category or ''}")
+        h_text = f"{h.title or ''} {h.causal_claim or ''} {h.explanation or ''} {h.category or ''}"
+        h_toks = _toks(h_text)
+        h_is_logic_or_move = bool(h_toks & _LOGIC_HYP_TOKS)
+        h_mentions_persist = bool(h_toks & _PERSIST_TOKS)
         row: dict[str, dict[str, Any]] = {}
         sup: list[dict[str, Any]] = []
         con: list[dict[str, Any]] = []
@@ -118,10 +139,18 @@ def _populate_hypothesis_matrix(
             is_auto_err = _is_automation_error(res)
             is_generic = bool(tr.get("is_generic"))
             is_partial = bool(tr.get("partial_coverage"))
+            linked_req_sts = test_req_statuses.get(pid, set())
+            has_incomplete_req = bool(linked_req_sts & _INCOMPLETE_REQ_STATES)
             t_mechs = {m.lower() for m in (tr.get("target_mechanisms") or [])}
-            t_toks = _toks(f"{tr.get('title', '')} {' '.join(t_mechs)}")
+            t_label_text = f"{pid} {tr.get('title', '')} {' '.join(t_mechs)}"
+            t_toks = _toks(t_label_text)
+            t_is_persist = bool(t_toks & _PERSIST_TOKS)
             overlap = sorted(h_toks & t_toks)
             relevant = bool(overlap) or any(m in (h.title or "").lower() or m in (h.causal_claim or "").lower() for m in t_mechs if len(m) >= 4)
+
+            # A persistence/reload check cannot confirm or refute an unrelated calculation/merge/movement hypothesis!
+            if t_is_persist and h_is_logic_or_move and not h_mentions_persist:
+                relevant = False
 
             endpoint = next((s.get("target") for s in (tr.get("definition") or {}).get("steps", []) if s.get("action") == "goto"), "/")
             asts = res.get("assertions") or []
@@ -142,12 +171,12 @@ def _populate_hypothesis_matrix(
                 cell_status = "SUPPORTING"
                 rationale = f"Targeted experiment '{pid}' FAILED matching {h.code} ({', '.join(overlap[:4]) or 'mechanism match'})."
                 sup.append({"ref": f"test:{pid}", "summary": actual_txt[:180]})
-            elif is_partial:
+            elif is_partial or has_incomplete_req:
                 cell_status = "INCONCLUSIVE"
                 inc_cnt += 1
                 rationale = (
-                    f"Experiment '{pid}' ran ({status_raw}) with partial coverage (e.g., non-negative delta without exact invariant); "
-                    f"cannot conclusively confirm or refute {h.code}."
+                    f"Experiment '{pid}' ran ({status_raw}) with partial requirement coverage "
+                    f"(linked requirement not fully verified); cannot conclusively refute {h.code}."
                 )
             elif status_raw == "PASS":
                 cell_status = "CONTRADICTING"
@@ -279,6 +308,8 @@ async def run_browser_incident_investigation(
             investigation_id=inv.id,
             evidence_mgr=pipeline.evidence_mgr,
             blocking=pipeline._blocking,
+            commit_sha=inv.current_commit_sha,
+            execution_phase="browser_discovery",
         )
 
         # 2. Extract discrete testable requirements (R1..Rn)
@@ -372,6 +403,8 @@ async def run_browser_incident_investigation(
             test_items=planned_tests,
             evidence_mgr=pipeline.evidence_mgr,
             blocking=pipeline._blocking,
+            phase="functional_tests",
+            commit_sha=inv.current_commit_sha,
         )
 
         # Collect ALL dialogs (initial page-load + user-triggered inside test runs) & state traces!
@@ -434,11 +467,14 @@ async def run_browser_incident_investigation(
                 investigation_id=inv.id,
                 session_id=f"{session_id}-repro",
                 test_items=[
-                    {k: v for k, v in it.items() if k not in ("result", "evidence_ids")}
+                    {k: v for k, v in it.items() if k not in ("result", "evidence_ids", "screenshot_evidence_id")}
                     for it in genuine_failed_repro[:3]
                 ],
                 evidence_mgr=pipeline.evidence_mgr,
                 blocking=pipeline._blocking,
+                phase="reproduction",
+                commit_sha=inv.current_commit_sha,
+                screenshot_type="reproduction_capture",
             )
             repro_test_ids = [
                 str(rp["test_id"]) for rp in replay_out
@@ -472,6 +508,7 @@ async def run_browser_incident_investigation(
                 actual_summary=err_txt or f"status={res['status']}",
                 assertion_details=res.get("assertions", []),
                 duration_ms=float(res.get("duration_ms") or 0.0),
+                evidence_id=tr.get("screenshot_evidence_id"),
             ))
         await db.flush()
 
@@ -563,8 +600,11 @@ async def run_browser_incident_investigation(
         await db.flush()
 
         # Populate GENUINE Hypothesis-vs-Evidence Matrix rows from real test results!
-        _populate_hypothesis_matrix(hyp_rows, exec_results, inv.reproduced)
+        t_matrix = time.monotonic()
+        _populate_hypothesis_matrix(hyp_rows, exec_results, inv.reproduced, requirements=requirements)
         await db.flush()
+        # Measure matrix aggregation time only (browser execution time is recorded on reproduction_agent)
+        exp_dur_ms = round(max(0.1, (time.monotonic() - t_matrix) * 1000.0), 1)
 
         # Agent 3 — Experiment Agent summary
         await pipeline._set_stage(
@@ -588,7 +628,7 @@ async def run_browser_incident_investigation(
                     "matrix_hypotheses_populated": len(hyp_rows),
                 },
                 decision_summary=f"Executed {len(exec_results)} browser check(s) ({passed_total} passed, {len(exec_results) - passed_total} failed) and mapped evidence to {len(hyp_rows)} hypothesis rows.",
-                duration_ms=0.0,
+                duration_ms=exp_dur_ms,
             ),
             ["browser_state_evidence.json"],
         )

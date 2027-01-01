@@ -8,7 +8,11 @@ $FrontendPort = 3001
 $BackendUrl = "http://127.0.0.1:$BackendPort"
 $FrontendUrl = "http://127.0.0.1:$FrontendPort"
 $ModelName = 'qwen2.5-coder:3b'
-$SandboxImage = 'resolveq-sandbox-python:latest'
+$SandboxImages = @(
+    'resolveq-sandbox-python:latest',
+    'resolveq-sandbox-python-browser:latest',
+    'resolveq-sandbox-node:latest'
+)
 
 $criticalFail = 0
 $degraded = 0
@@ -52,8 +56,14 @@ if ($dockerCmd) {
     $dVer = (& docker info --format '{{.ServerVersion}}' 2>$null)
     if ($LASTEXITCODE -eq 0) {
         CheckLine 'OK' 'Docker engine' "v$dVer"
-        $img = (& docker images -q $SandboxImage 2>$null)
-        if ($img) { CheckLine 'OK' 'Sandbox image' $SandboxImage } else { CheckLine 'FAIL' 'Sandbox image' "Missing $SandboxImage" }
+        foreach ($imgName in $SandboxImages) {
+            $img = (& docker images -q $imgName 2>$null)
+            if ($img) {
+                CheckLine 'OK' 'Sandbox image' $imgName
+            } else {
+                CheckLine 'FAIL' 'Sandbox image' "Missing $imgName (build via scripts\build_standalone_sandboxes.ps1)"
+            }
+        }
         $managed = @(& docker ps -a --filter 'label=resolveq.managed=true' -q 2>$null | Where-Object { $_ })
         if ($managed.Count -eq 0) { CheckLine 'OK' 'Managed containers' '0 active/leftover' } else { CheckLine 'WARN' 'Managed containers' "$($managed.Count) present" }
     } else {

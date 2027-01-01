@@ -1,0 +1,56 @@
+{
+  "slug": "inventory-api-recovery",
+  "label": "Inventory API Business-Logic Recovery",
+  "investigation_id": "e191507f",
+  "title": "Iteration 2 Test 02 - Inventory Business Logic and Visual Recovery",
+  "repository": "inventory-manager-app",
+  "mode": "report_incident",
+  "status": "COMPLETED",
+  "recovery_status": "ROLLBACK_SUCCESSFUL",
+  "commit_short": "c7973596ab",
+  "diagnosis_summary": "The reproduction indicates that the HTTP 200 response with 2/4 assertion failures suggests issues with the stock deduction logic or a missing stock check. The INCONCLUSIVE verdicts for H1 and H2 indicate that the evidence provided does not allow for a definitive determination of which hypothesis is correct.",
+  "initial": {
+    "commit_sha": "c7973596ab5221d04a5a0776e655407b351618ba",
+    "unique_checks": 5,
+    "total_executions": 8,
+    "passed_executions": 4,
+    "failed_executions": 4,
+    "failed_unique_checks": 1,
+    "automation_errors": 0,
+    "unique_confirmed_defects": 1,
+    "supporting_findings": 1,
+    "reproduction_attempts": 3,
+    "reproduction_failures": 3,
+    "reproduced": true
+  },
+  "post_recovery": {
+    "status": "ROLLBACK_SUCCESSFUL",
+    "is_successful": true,
+    "previous_commit_sha": "c7973596ab5221d04a5a0776e655407b351618ba",
+    "restored_commit_sha": "c7cf822809dd46ac05e819caa2f67bb1f8bd694e",
+    "health_ok": true,
+    "repro_fixed": true,
+    "checks_passed": 5,
+    "checks_total": 5,
+    "evidence_valid": 17,
+    "evidence_total": 17,
+    "approval_status": "APPROVED",
+    "approver_name": "maaz",
+    "executed_at": "2027-01-01T12:05:48.019777",
+    "summary": "Rollback c7973596ab -> c7cf822809 (v1.0.0) succeeded in isolated managed deploy. Post-recovery verification passed 5/5 checks with health OK."
+  },
+  "unique_defects": [
+    {
+      "defect_id": "DEF-01",
+      "title": "Incorrect /allocate response \u2014 allocated quantity expected 10, got 20",
+      "route": "/allocate",
+      "severity": "high"
+    }
+  ],
+  "supporting_finding_count": 1,
+  "requirement_coverage": null,
+  "evidence_total": 17,
+  "evidence_valid": 17,
+  "report_html_url": "/demo-showcase/inventory-api-recovery/report.html",
+  "html_size_bytes": 101947
+}

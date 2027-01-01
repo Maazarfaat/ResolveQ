@@ -106,6 +106,11 @@ async def run_browser_suite_in_sandbox(
     control: RunControl,
     evidence_mgr: EvidenceManager,
     role: str = "browser-cand",
+    evidence_investigation_id: str | None = None,
+    phase: str = "candidate_verification",
+    commit_sha: str | None = None,
+    candidate_id: str | None = None,
+    screenshot_type: str | None = None,
 ) -> tuple[dict[str, dict[str, Any]], bool, str]:
     """Launch an isolated hardened browser container and run the frozen browser test definitions."""
     def _blocking(fn, *args, **kwargs):
@@ -158,11 +163,16 @@ async def run_browser_suite_in_sandbox(
                 sandbox=sandbox,
                 container_id=container_id,
                 base_url=base_url,
-                investigation_id=investigation_id,
+                investigation_id=evidence_investigation_id or investigation_id,
                 session_id=uuid.uuid4().hex[:16],
                 test_items=browser_tests,
                 evidence_mgr=evidence_mgr,
                 blocking=_blocking,
+                phase=phase,
+                execution_id=uuid.uuid4().hex[:8],
+                commit_sha=commit_sha,
+                candidate_id=candidate_id,
+                screenshot_type=screenshot_type,
             )
             for item in exec_out:
                 res = item["result"]
@@ -180,11 +190,12 @@ async def run_browser_suite_in_sandbox(
                     "endpoint": endpoint,
                     "status": "PASS" if passed else "FAIL",
                     "outcome": "PASS" if passed else "ASSERTION_FAILED",
-                    "http_status": 200 if passed else None,
+                    "http_status": res.get("http_status") if res.get("http_status") is not None else (200 if passed else None),
                     "expected_summary": f"provenance={item.get('expected_provenance', 'dom_observation')}",
                     "actual_summary": res.get("error") or f"status={res.get('status')}",
                     "assertion_details": res.get("assertions", []),
                     "duration_ms": float(res.get("duration_ms") or 0.0),
+                    "evidence_id": item.get("screenshot_evidence_id"),
                 }
         return results_by_id, health.is_healthy, config.framework
     finally:
@@ -244,9 +255,14 @@ async def evaluate_browser_recovery_candidates(
                 workspace_path,
                 browser_tests,
                 investigation_id=investigation.id,
+                evidence_investigation_id=investigation.id,
                 control=control,
                 evidence_mgr=evidence_mgr,
                 role="browser-cand",
+                phase="candidate_verification",
+                commit_sha=cand_sha,
+                candidate_id=cand.id,
+                screenshot_type="candidate_preview",
             )
 
             for tid, res in after_results.items():
@@ -266,6 +282,7 @@ async def evaluate_browser_recovery_candidates(
                     actual_summary=res["actual_summary"],
                     assertion_details=res.get("assertion_details", []),
                     duration_ms=res["duration_ms"],
+                    evidence_id=res.get("evidence_id"),
                 ))
 
             # Build comparison matrix aligned to browser_tests

@@ -14,7 +14,11 @@ $FrontendPort = 3001
 $BackendUrl = "http://127.0.0.1:$BackendPort"
 $FrontendUrl = "http://127.0.0.1:$FrontendPort"
 $ModelName = 'qwen2.5-coder:3b'
-$SandboxImage = 'resolveq-sandbox-python:latest'
+$SandboxImages = @(
+    'resolveq-sandbox-python:latest',
+    'resolveq-sandbox-python-browser:latest',
+    'resolveq-sandbox-node:latest'
+)
 
 function Ok($msg)   { Write-Host "[OK]    $msg" -ForegroundColor Green }
 function Info($msg) { Write-Host "[INFO]  $msg" -ForegroundColor Cyan }
@@ -118,13 +122,20 @@ if (-not $dockerCmd) {
     }
 }
 
-# 5. Sandbox image check
+# 5. Standalone sandbox image checks
 if ($dockerReady) {
-    $imgId = (& docker images -q $SandboxImage 2>$null)
-    if ($imgId) {
-        Ok "Sandbox image available: $SandboxImage"
-    } else {
-        Warn "Sandbox image '$SandboxImage' missing. Build from ResolveQ\sandbox\Dockerfile.python."
+    $missingImages = @()
+    foreach ($imgName in $SandboxImages) {
+        $imgId = (& docker images -q $imgName 2>$null)
+        if ($imgId) {
+            Ok "Sandbox image available: $imgName"
+        } else {
+            $missingImages += $imgName
+            Warn "Sandbox image '$imgName' missing."
+        }
+    }
+    if ($missingImages.Count -gt 0) {
+        Warn "Build missing standalone images from ResolveQ root: .\scripts\build_standalone_sandboxes.ps1 -TagSuffix latest"
     }
 }
 

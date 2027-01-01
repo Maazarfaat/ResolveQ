@@ -49,6 +49,25 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     backend_port: int = Field(8001, ge=1, le=65535)
     frontend_port: int = Field(3001, ge=1, le=65535)
+    # Optional comma-separated explicit allowed CORS origins for a hosted frontend (e.g. Vercel).
+    # Wildcard '*' is rejected by main.py to preserve strict origin controls.
+    cors_allowed_origins: str = ""
+
+    # Public web hosting controls (Iteration 4). Default PUBLIC_MODE=False preserves
+    # 100% existing offline local START_RESOLVEQ.bat behaviour unchanged.
+    public_mode: bool = False
+    auth_secret: str = ""
+    auth_token_ttl_seconds: int = Field(86400, ge=300, le=604800)
+    admin_username: str = "admin"
+    admin_password: str = ""
+    demo_user_username: str = ""
+    demo_user_password: str = ""
+    public_max_concurrent: int = Field(1, ge=1, le=4)
+    public_max_queue: int = Field(5, ge=1, le=20)
+    rate_limit_requests_per_min: int = Field(60, ge=5, le=600)
+    rate_limit_investigations_per_hour: int = Field(10, ge=1, le=100)
+    # Explicit comma-separated IDs permitted read-only for guests (empty by default).
+    public_showcase_ids: str = ""
 
     evidence_dir: str = "./evidence"
     workspaces_dir: str = "./workspaces"

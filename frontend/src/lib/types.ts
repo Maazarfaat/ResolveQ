@@ -445,9 +445,154 @@ export interface InvestigationBundle {
   findings?: FindingItem[];
   evidence_matrix?: EvidenceMatrix;
   timing_breakdown?: TimingBreakdown;
+  stage_timings?: Record<string, number> | null;
   repository_commits?: CommitInfo[];
   test_plan?: TestPlan | null;
   managed_deployment?: { folder: string; exists: boolean; head_commit: string | null; isolated: boolean } | null;
+  insights?: ReportInsights;
+}
+
+export interface DefectGroup {
+  defect_id: string;
+  title: string;
+  route: string;
+  method: string;
+  http_status: number | null;
+  category: string;
+  severity: string;
+  affected_file: string | null;
+  root_cause_status: string | null;
+  expected_behavior: string;
+  observed_behavior: string;
+  functional_impact: string;
+  supporting_findings: Array<{ title: string; observed_behavior: string; source: string }>;
+  evidence_refs: string[];
+  sources: string[];
+}
+
+export interface ApiVisualComparison {
+  probe_id: string;
+  name: string;
+  method: string;
+  endpoint: string;
+  request_payload: Record<string, unknown>;
+  before_status: string | null;
+  before_http: number | null;
+  before_summary: string | null;
+  before_body: Record<string, unknown>;
+  candidate_status: string | null;
+  candidate_http: number | null;
+  candidate_body: Record<string, unknown>;
+  post_status: string | null;
+  post_http: number | null;
+  post_body: Record<string, unknown>;
+  fields: Array<{
+    field: string;
+    expected: unknown;
+    actual: unknown;
+    candidate: unknown;
+    restored: unknown;
+    mismatch: boolean;
+    corrected: boolean;
+  }>;
+  numeric_bars: Array<{
+    field: string;
+    label: string;
+    expected: number | null;
+    actual: number | null;
+    restored: number | null;
+    is_restored_verified: boolean;
+  }>;
+  has_exec_recovery: boolean;
+  plain_explanation: string;
+  is_business_logic_mismatch: boolean;
+}
+
+export interface SourceCodeEvidenceEntry {
+  candidate_id: string;
+  candidate_short_sha: string;
+  candidate_tag: string;
+  current_short_sha: string;
+  status: string;
+  is_restored: boolean;
+  certainty: string;
+  verified_file_hint: string | null;
+  files: Array<{
+    file: string;
+    note?: string;
+    truncated?: boolean;
+    removed_count: number;
+    added_count: number;
+    rows: Array<{
+      kind: "context" | "removed" | "restored";
+      cand_line: number | null;
+      cand_code: string;
+      curr_line: number | null;
+      curr_code: string;
+    }>;
+  }>;
+}
+
+export interface AiGrounding {
+  has_conflicts: boolean;
+  notes: Array<{
+    agent_name: string;
+    classification: string;
+    issue: string;
+    deterministic_replacement: string;
+    original_llm_text: string;
+  }>;
+  diagnosis_overridden: boolean;
+  authoritative_diagnosis: string;
+  original_diagnosis: string | null;
+}
+
+export interface PhaseMetrics {
+  initial: {
+    commit_sha: string | null;
+    unique_checks: number;
+    total_executions: number;
+    passed_executions: number;
+    failed_executions: number;
+    failed_unique_checks: number;
+    automation_errors: number;
+    unique_confirmed_defects: number;
+    supporting_findings: number;
+    reproduction_attempts: number;
+    reproduction_failures: number;
+    reproduced: boolean;
+  };
+  candidate_executions: number;
+  post_recovery: {
+    status: string;
+    is_successful: boolean;
+    previous_commit_sha: string | null;
+    restored_commit_sha: string | null;
+    health_ok: boolean;
+    repro_fixed: boolean;
+    checks_passed: number;
+    checks_total: number;
+    evidence_valid: number;
+    evidence_total: number;
+    approval_status: string;
+    approver_name: string | null;
+    executed_at: string | null;
+    summary: string;
+  } | null;
+  has_successful_recovery: boolean;
+}
+
+export interface ReportInsights {
+  defect_summary: {
+    unique_defects: DefectGroup[];
+    unique_defect_count: number;
+    supporting_finding_count: number;
+    grouped_duplicates_collapsed: number;
+  };
+  api_comparisons: ApiVisualComparison[];
+  source_evidence: SourceCodeEvidenceEntry[];
+  ai_grounding: AiGrounding;
+  phase_metrics: PhaseMetrics;
 }
 
 export interface CustomProbeInputPayload {

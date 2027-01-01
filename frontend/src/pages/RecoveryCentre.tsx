@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, Copy, RotateCcw, ShieldCheck, XCircle } from "lucide-react";
 import { Badge } from "../components/Badge";
 import { BeforeAfterCompare } from "../components/BeforeAfterCompare";
@@ -28,6 +28,22 @@ export const RecoveryCentre: React.FC<Props> = ({
   const [formHint, setFormHint] = useState<string | null>(null);
   const [selectedCandId, setSelectedCandId] = useState<string | null>(null);
 
+  const investigationId = bundle?.investigation.id ?? null;
+
+  // Strictly isolate form state whenever the user switches investigations or recovery candidates.
+  // Prevents stale approval notes from one investigation leaking into another!
+  useEffect(() => {
+    setApprover("");
+    setComment("");
+    setFormHint(null);
+    setSelectedCandId(null);
+  }, [investigationId]);
+
+  useEffect(() => {
+    setComment("");
+    setFormHint(null);
+  }, [selectedCandId]);
+
   if (!bundle) {
     return (
       <div className="panel">
@@ -50,17 +66,40 @@ export const RecoveryCentre: React.FC<Props> = ({
 
   const suggestedNote = (() => {
     if (!cand) return "";
+    const tagOrSha = cand.candidate_tag ? `${cand.candidate_tag} (${shortId(cand.candidate_commit_sha)})` : shortId(cand.candidate_commit_sha);
+    // Identify affected browser pages vs API endpoints strictly from recorded test_results / comparison_matrix
+    const matrixIds = new Set((cand.comparison_matrix || []).filter((r) => r.before_status !== "PASS").map((r) => r.probe_id));
+    const failedTests = (bundle.test_results || []).filter(
+      (t) => t.phase !== "candidate_verification" && t.phase !== "post_recovery" && (t.status === "FAIL" || matrixIds.has(t.probe_id))
+    );
+    const isBrowser = failedTests.some((t) => String(t.http_method || "").toUpperCase() === "UI");
+    const targets = Array.from(
+      new Set(
+        failedTests
+          .map((t) => {
+            const ep = String(t.endpoint || "").trim();
+            if (!ep) return "";
+            if (isBrowser) return ep;
+            return `${String(t.http_method || "HTTP").toUpperCase()} ${ep}`;
+          })
+          .filter(Boolean)
+      )
+    ).slice(0, 3);
+    const targetPhrase = targets.length > 0
+      ? `${isBrowser ? "affected page(s)" : "affected endpoint(s)"} ${targets.join(", ")}`
+      : "the reported incident";
+
     if (cand.status === "INSUFFICIENT_REGRESSION_COVERAGE") {
-      return "Held: insufficient independent regression coverage. Add checks for unaffected behavior before approval.";
+      return `Held ${tagOrSha}: insufficient independent regression coverage for ${targetPhrase}. Add checks for unaffected behavior before approval.`;
     }
     if (!cand.eligible_for_approval) {
       const regCount = cand.new_regressions?.length || 0;
       if (cand.repro_fixed && regCount > 0) {
-        return `Rejected: candidate fixes the original incident but introduces ${regCount} regression failure${regCount === 1 ? "" : "s"}.`;
+        return `Rejected ${tagOrSha}: resolves ${targetPhrase} but introduces ${regCount} regression failure${regCount === 1 ? "" : "s"} (${cand.regression_passed}/${cand.regression_total} passed).`;
       }
-      return `Rejected: ${cand.block_reason || "candidate failed mandatory verification checks."}`;
+      return `Rejected ${tagOrSha}: ${cand.block_reason || "candidate failed mandatory verification checks."} (${cand.regression_passed}/${cand.regression_total} passed).`;
     }
-    return `Approved after verifying ${cand.regression_passed}/${cand.regression_total} checks passed and the reported incident is fixed.`;
+    return `Approved rollback to ${tagOrSha} after verifying ${targetPhrase} and ${cand.regression_passed}/${cand.regression_total} mandatory checks passed.`;
   })();
 
   const auditBlocked = Boolean(inv.verification_audit?.blocks_recovery_approval);
@@ -127,7 +166,7 @@ export const RecoveryCentre: React.FC<Props> = ({
     if (!cand || cand.eligible_for_approval) return "";
     const count = cand.new_regressions?.length || 0;
     if (cand.repro_fixed && count > 0) {
-      return `The candidate resolves the reported discount issue, but introduces ${count} new validation failure${count === 1 ? "" : "s"}.`;
+      return `The candidate resolves the reported incident, but introduces ${count} new regression failure${count === 1 ? "" : "s"}.`;
     }
     return cand.block_reason || "Mandatory verification checks did not pass.";
   })();

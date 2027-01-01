@@ -322,8 +322,37 @@ def evaluate_requirements_from_tests(
                 "but exact invariant/formula precondition could not be deterministically forced."
             )
         elif all(s == "PASS" for s in statuses):
-            req["status"] = "PASS"
-            req["reason"] = "Verified by executed requirement-specific browser assertion(s)."
+            # Conservative compound-condition honesty gate (generic, zero repo-specific hardcoding):
+            # A generic state-change or reset assertion alone NEVER establishes unmeasured sub-conditions
+            # like exact directional movement, exact initialized element counts, or exact mathematical formulas.
+            stmt_low = str(req.get("statement") or "").lower()
+            ast_names = {
+                str(a.get("assertion") or "").lower()
+                for m in matched
+                for a in ((m.get("result") or {}).get("assertions") or [])
+                if isinstance(a, dict)
+            }
+            unverified_clauses: list[str] = []
+            if re.search(r"\b(corresponding direction|correct direction|in that direction|left|right|up|down)\b", stmt_low):
+                if not (ast_names & {"assert_direction", "assert_position_delta", "assert_coordinates"}):
+                    unverified_clauses.append("directional movement geometry was not independently asserted (only observable state change ran)")
+            if re.search(r"\b(initialize|create|spawn|display|show)\s+(exactly\s+)?(one|two|three|four|five|\d+)\s+\w+", stmt_low):
+                if not (ast_names & {"assert_count", "element_count", "assert_tile_count"}):
+                    unverified_clauses.append("exact initialized item count was not independently asserted")
+            if re.search(r"\b(twice their value|exact\w* sum|increase by the value|equal to|double|formula|discount of \d+%)\b", stmt_low):
+                if not (ast_names & {"assert_calculation", "assert_exact_delta", "assert_number"}):
+                    unverified_clauses.append("exact mathematical formula/invariant was not independently asserted")
+
+            if unverified_clauses:
+                req["status"] = "PARTIALLY_VERIFIED"
+                req["reason"] = (
+                    "Primary interaction check passed, but compound condition remains unverified: "
+                    + "; ".join(unverified_clauses)
+                    + "."
+                )
+            else:
+                req["status"] = "PASS"
+                req["reason"] = "Verified by executed requirement-specific browser assertion(s)."
         else:
             req["status"] = "INCONCLUSIVE"
             req["reason"] = "Mixed or incomplete assertion evidence."

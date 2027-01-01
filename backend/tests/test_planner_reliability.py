@@ -273,11 +273,11 @@ def test_is_relevant_business_probe_rejects_health_and_bare_get():
 
 
 def test_windows_path_redaction_handles_spaces():
-    sample = r"Failed reading C:\Users\Alex Morgan Example\OneDrive\Desktop\Projects\ResolveQ\backend\app\main.py in handler"
+    sample = r"Failed reading C:\Users\MOHAMMED MAAZ ARFAAT\OneDrive\Desktop\AICUXORA\ResolveQ\backend\app\main.py in handler"
     sanitized = _sanitize_text(sample)
-    assert "Alex" not in sanitized
-    assert "Morgan" not in sanitized
-    assert "Example" not in sanitized
+    assert "MOHAMMED" not in sanitized
+    assert "MAAZ" not in sanitized
+    assert "ARFAAT" not in sanitized
     assert "OneDrive" not in sanitized
     assert "<local-path-redacted>" in sanitized
     assert "in handler" in sanitized

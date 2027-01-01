@@ -361,6 +361,8 @@ class RepoAnalysisPipeline:
                     investigation_id=inv.id,
                     evidence_mgr=self.evidence,
                     blocking=self._blocking,
+                    commit_sha=inv.current_commit_sha,
+                    execution_phase="browser_discovery",
                 )
                 _mark("browser_discovery_ms", ts_bd)
                 inv.browser_map = app_map.model_dump(mode="json")
@@ -512,6 +514,8 @@ class RepoAnalysisPipeline:
                     test_items=generated_tests,
                     evidence_mgr=self.evidence,
                     blocking=self._blocking,
+                    phase="functional_tests",
+                    commit_sha=inv.current_commit_sha,
                 )
                 _mark("functional_tests_ms", ts_ft)
                 inv.progress = {**inv.progress, "functional_tests": "done"}
@@ -570,6 +574,7 @@ class RepoAnalysisPipeline:
                     actual_summary=err_txt or f"status={res['status']}",
                     assertion_details=res.get("assertions", []),
                     duration_ms=float(res.get("duration_ms") or 0.0),
+                    evidence_id=tr.get("screenshot_evidence_id"),
                 ))
                 if not passed:
                     if is_smoke and is_img_probe and "image_src_changed" in err_txt.lower():
@@ -644,7 +649,9 @@ class RepoAnalysisPipeline:
                     repro_test_ids: list[str] = []
                     repro_attempts = 0
                     repro_failures = 0
+                    repro_dur_ms = 0.0
                     if failed_exec_items and container_id and browser_available and app_map is not None:
+                        ts_rep = time.monotonic()
                         repro_attempts = len(failed_exec_items)
                         replay_out = await run_sandbox_functional_tests(
                             sandbox=self.sandbox,
@@ -653,12 +660,16 @@ class RepoAnalysisPipeline:
                             investigation_id=inv.id,
                             session_id=f"{app_map.session_id}-repro",
                             test_items=[
-                                {k: v for k, v in it.items() if k not in ("result", "evidence_ids")}
+                                {k: v for k, v in it.items() if k not in ("result", "evidence_ids", "screenshot_evidence_id")}
                                 for it in failed_exec_items[:4]
                             ],
                             evidence_mgr=self.evidence,
                             blocking=self._blocking,
+                            phase="reproduction",
+                            commit_sha=inv.current_commit_sha,
+                            screenshot_type="reproduction_capture",
                         )
+                        repro_dur_ms = round(max(0.0, (time.monotonic() - ts_rep) * 1000.0), 1)
                         for rp in replay_out:
                             if str(rp["result"]["status"]).upper() != "PASS":
                                 repro_failures += 1
@@ -698,9 +709,8 @@ class RepoAnalysisPipeline:
                             else f"Observed {len(confirmed_defects)} discovery finding(s); no executable failing UI/API test reproduced it."
                         ),
                         evidence_references=browser_ev_ids[:5],
+                        duration_ms=repro_dur_ms,
                     ))
-
-                    # Agent 2 — Hypothesis Agent (competing explanations citing real source snippets)
                     h_env = await run_hypothesis_agent(
                         prov,
                         incident_description="; ".join(f["title"] for f in confirmed_defects[:3]),
@@ -768,6 +778,7 @@ class RepoAnalysisPipeline:
                         },
                         decision_summary=f"Executed {len(test_exec_results)} discovered UI/API functional check(s) ({passed_c} passed, {failed_c} failed).",
                         evidence_references=browser_ev_ids[:5],
+                        duration_ms=round(float(stage_timings_ms.get("functional_tests_ms") or 0.0), 1),
                     ))
 
                     # Agent 4 — Verification Agent (independent verdict grounded in executed findings)
