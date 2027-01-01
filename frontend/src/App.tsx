@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import {
-  SHOWCASE_ONLY,
+  FRONTEND_ONLY,
   approveRecovery,
   cancelInvestigation,
   clarifyInvestigation,
@@ -29,7 +29,6 @@ import {
   getInvestigations,
   getMe,
   getRepositories,
-  getShowcaseManifest,
   getStoredToken,
   getSystemStatus,
   loginUser,
@@ -37,7 +36,6 @@ import {
   setStoredToken,
   type AuthModeInfo,
   type AuthUser,
-  type ShowcaseManifest,
 } from "./lib/api";
 import { shortId } from "./lib/format";
 import type { DemoScenario } from "./lib/types";
@@ -49,9 +47,8 @@ import { HypothesisAnalysis } from "./pages/HypothesisAnalysis";
 import { EvidenceConflicts, type EvidenceSubTab } from "./pages/EvidenceConflicts";
 import { RecoveryCentre } from "./pages/RecoveryCentre";
 import { InvestigationReport } from "./pages/InvestigationReport";
-import { PublicShowcase } from "./pages/PublicShowcase";
 
-type ViewKey = "welcome" | "showcase" | "login" | "overview" | "new" | "live" | "hypotheses" | "evidence" | "recovery" | "report";
+type ViewKey = "welcome" | "login" | "overview" | "new" | "live" | "hypotheses" | "evidence" | "recovery" | "report";
 
 const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: React.ElementType }> = [
   { key: "overview", label: "Overview", icon: LayoutDashboard },
@@ -65,7 +62,6 @@ const NAV_ITEMS: Array<{ key: ViewKey; label: string; icon: React.ElementType }>
 
 const VIEW_TITLES: Record<ViewKey, string> = {
   welcome: "Welcome",
-  showcase: "Demo Showcase",
   login: "Sign In",
   overview: "Overview",
   new: "New Investigation",
@@ -91,24 +87,19 @@ export default function App() {
   );
   const [authMode, setAuthMode] = useState<AuthModeInfo | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [backendOffline, setBackendOffline] = useState<boolean>(SHOWCASE_ONLY);
-  const [showcaseManifest, setShowcaseManifest] = useState<ShowcaseManifest | null>(null);
+  const [backendOffline, setBackendOffline] = useState<boolean>(FRONTEND_ONLY);
   const [loginUserIn, setLoginUserIn] = useState("");
   const [loginPassIn, setLoginPassIn] = useState("");
   const [loginErr, setLoginErr] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
-  // Detect live backend mode (local offline vs protected public mode vs read-only showcase fallback)
+  // Detect live backend mode (skipped completely in VITE_FRONTEND_ONLY builds — zero API requests).
   useEffect(() => {
-    let alive = true;
-    getShowcaseManifest()
-      .then((m) => { if (alive) setShowcaseManifest(m); })
-      .catch(() => {});
-
-    if (SHOWCASE_ONLY) {
+    if (FRONTEND_ONLY) {
       setBackendOffline(true);
       return;
     }
+    let alive = true;
     getAuthMode()
       .then(async (mode) => {
         if (!alive) return;
@@ -130,14 +121,10 @@ export default function App() {
     return () => { alive = false; };
   }, []);
 
-  const canQueryLive = !backendOffline && (!authMode?.public_mode || Boolean(authUser));
+  const canQueryLive = !FRONTEND_ONLY && !backendOffline && (!authMode?.public_mode || Boolean(authUser));
 
   const openWorkspace = (target: ViewKey) => {
-    if (backendOffline && showcaseManifest) {
-      setView("showcase");
-      return;
-    }
-    if (authMode?.public_mode && !authUser) {
+    if (!FRONTEND_ONLY && authMode?.public_mode && !authUser) {
       setView("login");
       return;
     }
@@ -386,17 +373,7 @@ export default function App() {
 
   const systemOk = Boolean(status?.docker_available && status?.ai?.ready);
 
-  if (view === "showcase" && showcaseManifest) {
-    return (
-      <PublicShowcase
-        manifest={showcaseManifest}
-        onBackWelcome={() => setView("welcome")}
-        onOpenLogin={!backendOffline && authMode?.public_mode ? () => setView("login") : undefined}
-      />
-    );
-  }
-
-  if (view === "login") {
+  if (view === "login" && !FRONTEND_ONLY) {
     return (
       <div style={{ minHeight: "100vh", background: "var(--paper)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
         <form onSubmit={handleLoginSubmit} className="panel panel-pad" style={{ width: "100%", maxWidth: 420 }}>
@@ -414,9 +391,6 @@ export default function App() {
           {loginErr && <div className="banner-bad" style={{ marginBottom: 12, padding: "8px 12px" }}><p style={{ fontSize: 12, margin: 0 }}>{loginErr}</p></div>}
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="submit" className="button primary" disabled={loginBusy}>{loginBusy ? "Signing in…" : "Sign in"}</button>
-            {showcaseManifest && (
-              <button type="button" className="button secondary" onClick={() => setView("showcase")}>Read-only demo</button>
-            )}
             <button type="button" className="button secondary" onClick={() => setView("welcome")}>Back</button>
           </div>
         </form>
@@ -543,11 +517,11 @@ export default function App() {
           <div className="local-status-box">
             <div className="local-status-row">
               <i className={`live-dot ${systemOk ? "" : "offline"}`} />
-              <strong>{systemOk ? "System ready" : "Check services"}</strong>
+              <strong>{FRONTEND_ONLY ? "Backend disconnected" : systemOk ? "System ready" : "Check services"}</strong>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10 }}>
               <span>Sandbox: {status?.docker_available ? "Online" : "Offline"}</span>
-              <span>AI: {status?.ai?.ready ? "Online" : "Fallback"}</span>
+              <span>AI: {FRONTEND_ONLY ? "Offline" : status?.ai?.ready ? "Online" : "Fallback"}</span>
             </div>
           </div>
         </div>
@@ -575,7 +549,7 @@ export default function App() {
             )}
             <span className="environment">
               <i className={`live-dot ${systemOk ? "" : "offline"}`} />
-              {authMode?.public_mode ? "Protected public host" : "Local environment"}
+              {FRONTEND_ONLY ? "Backend offline" : authMode?.public_mode ? "Protected public host" : "Local environment"}
             </span>
             <button
               className="quick-add"
@@ -607,6 +581,7 @@ export default function App() {
               status={status}
               investigations={investigations}
               scenarios={scenariosData?.scenarios || []}
+              frontendOnly={FRONTEND_ONLY}
               onSelectInvestigation={(id) => {
                 setSelectedId(id);
                 setOpenReplayOnLoad(false);

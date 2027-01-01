@@ -26,6 +26,7 @@ interface Props {
   status: SystemStatus | undefined;
   investigations: Investigation[];
   scenarios: DemoScenario[];
+  frontendOnly?: boolean;
   onSelectInvestigation: (id: string) => void;
   onReplayInvestigation: (id: string) => void;
   onStartNew: (scenario?: DemoScenario) => void;
@@ -34,6 +35,7 @@ interface Props {
 export const Overview: React.FC<Props> = ({
   status,
   investigations,
+  frontendOnly = false,
   onSelectInvestigation,
   onReplayInvestigation,
   onStartNew,
@@ -144,7 +146,7 @@ export const Overview: React.FC<Props> = ({
             </span>
             <span>
               <span className={`live-dot ${systemHealthy ? "" : "offline"}`} />
-              {systemHealthy ? "System ready" : "Check system status"}
+              {frontendOnly ? "Backend offline" : systemHealthy ? "System ready" : "Check system status"}
             </span>
           </div>
         </div>
@@ -336,8 +338,20 @@ export const Overview: React.FC<Props> = ({
 
         {filteredInvestigations.length === 0 ? (
           <Empty
-            title={investigations.length === 0 ? "Start your first investigation" : "No matching investigations."}
-            text={investigations.length === 0 ? "Paste a public GitHub repository URL or register an approved local repository to run autonomous analysis or incident investigation." : "Try adjusting your search or filter criteria."}
+            title={
+              investigations.length === 0
+                ? frontendOnly
+                  ? "No backend connected."
+                  : "Start your first investigation"
+                : "No matching investigations."
+            }
+            text={
+              investigations.length === 0
+                ? frontendOnly
+                  ? "Connect a ResolveQ backend running locally to execute investigations, view real-time evidence, and export reports."
+                  : "Paste a public GitHub repository URL or register an approved local repository to run autonomous analysis or incident investigation."
+                : "Try adjusting your search or filter criteria."
+            }
             actionLabel={investigations.length === 0 ? "New Investigation" : undefined}
             onAction={investigations.length === 0 ? () => onStartNew() : undefined}
           />

@@ -126,13 +126,11 @@ def test_public_endpoints_enforce_auth_rbac_and_disable_local_repos(monkeypatch)
     assert client.post("/api/investigations", headers={"Authorization": f"Bearer {user_tok}"}, json={"repo_slug": "shop-stable-rollback", "incident_description": "discount error"}).status_code == 403
 
 
-def test_demo_showcase_is_sanitized_and_labelled_read_only():
-    manifest_path = ROOT / "frontend" / "public" / "demo-showcase" / "manifest.json"
-    assert manifest_path.is_file()
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["showcase_only"] is True
-    assert "Read-only" in manifest["notice"]
-    assert len(manifest["items"]) >= 3
-    raw_text = manifest_path.read_text(encoding="utf-8")
-    assert "MOHAMMED MAAZ ARFAAT" not in raw_text.upper()
-    assert "C:\\Users\\" not in raw_text
+def test_no_public_demo_showcase_assets_remain():
+    showcase_dir = ROOT / "frontend" / "public" / "demo-showcase"
+    assert not showcase_dir.exists()
+    assert not (ROOT / "frontend" / "src" / "pages" / "PublicShowcase.tsx").exists()
+    api_ts = (ROOT / "frontend" / "src" / "lib" / "api.ts").read_text(encoding="utf-8")
+    assert "VITE_FRONTEND_ONLY" in api_ts
+    assert "VITE_SHOWCASE_ONLY" not in api_ts
+    assert "demo-showcase" not in api_ts

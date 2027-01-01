@@ -8,13 +8,17 @@ import type {
   SystemStatus,
 } from "./types";
 
-export const API_BASE = (
-  import.meta.env.VITE_API_BASE_URL !== undefined
-    ? import.meta.env.VITE_API_BASE_URL
-    : "http://127.0.0.1:8001"
-).replace(/\/$/, "");
+export const FRONTEND_ONLY =
+  String(import.meta.env.VITE_FRONTEND_ONLY || "").toLowerCase() === "true";
 
-export const SHOWCASE_ONLY = String(import.meta.env.VITE_SHOWCASE_ONLY || "").toLowerCase() === "true";
+// Prevent any accidental localhost API requests in frontend-only hosted builds.
+export const API_BASE = FRONTEND_ONLY
+  ? ""
+  : (
+      import.meta.env.VITE_API_BASE_URL !== undefined
+        ? import.meta.env.VITE_API_BASE_URL
+        : "http://127.0.0.1:8001"
+    ).replace(/\/$/, "");
 
 const TOKEN_KEY = "resolveq-auth-token";
 
@@ -48,55 +52,10 @@ export interface AuthUser {
   role: "user" | "admin";
 }
 
-export interface ShowcaseItem {
-  slug: string;
-  label: string;
-  investigation_id: string;
-  title: string;
-  repository: string;
-  mode: string;
-  status: string;
-  recovery_status: string;
-  commit_short: string;
-  diagnosis_summary: string;
-  initial: {
-    unique_checks?: number;
-    total_executions?: number;
-    passed_executions?: number;
-    failed_executions?: number;
-    unique_confirmed_defects?: number;
-    supporting_findings?: number;
-  };
-  post_recovery: {
-    status?: string;
-    is_successful?: boolean;
-    restored_commit_sha?: string;
-    checks_passed?: number;
-    checks_total?: number;
-    approval_status?: string;
-  } | null;
-  unique_defects: Array<{ defect_id: string; title: string; route: string; severity: string }>;
-  supporting_finding_count: number;
-  requirement_coverage: {
-    verified_requirements?: number;
-    total_requirements?: number;
-    coverage_pct?: number;
-    verdict?: string;
-  } | null;
-  evidence_total: number;
-  evidence_valid: number;
-  report_html_url: string;
-  html_size_bytes: number;
-}
-
-export interface ShowcaseManifest {
-  showcase_only: boolean;
-  notice: string;
-  version: string;
-  items: ShowcaseItem[];
-}
-
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  if (FRONTEND_ONLY) {
+    throw new Error("Backend connection is disabled in frontend-only mode.");
+  }
   const token = getStoredToken();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -120,6 +79,9 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 }
 
 export const getAuthMode = async (): Promise<AuthModeInfo> => {
+  if (FRONTEND_ONLY) {
+    throw new Error("Backend connection is disabled in frontend-only mode.");
+  }
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 3500);
   try {
@@ -138,12 +100,6 @@ export const loginUser = (username: string, password: string) =>
   });
 
 export const getMe = () => apiFetch<AuthUser & { public_mode: boolean }>("/api/auth/me");
-
-export const getShowcaseManifest = async (): Promise<ShowcaseManifest> => {
-  const res = await fetch("/demo-showcase/manifest.json");
-  if (!res.ok) throw new Error("Demo showcase manifest unavailable.");
-  return res.json();
-};
 
 export const getSystemStatus = () => apiFetch<SystemStatus>("/api/system/status");
 export const getRepositories = () => apiFetch<{ repositories: RepositoryInfo[] }>("/api/repositories");

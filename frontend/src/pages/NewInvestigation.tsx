@@ -16,6 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "../components/Badge";
 import { Reveal } from "../components/ui";
 import {
+  FRONTEND_ONLY,
   getProfiles,
   inspectGitHubRepository,
   registerRepository,
@@ -84,7 +85,12 @@ export const NewInvestigation: React.FC<Props> = ({
   onSubmit,
 }) => {
   const qc = useQueryClient();
-  const { data: profilesData } = useQuery({ queryKey: ["profiles"], queryFn: getProfiles, staleTime: 30000 });
+  const { data: profilesData } = useQuery({
+    queryKey: ["profiles"],
+    queryFn: getProfiles,
+    enabled: !FRONTEND_ONLY,
+    staleTime: 30000,
+  });
   const profiles: ProfileInfo[] = profilesData?.profiles || [];
 
   // Only show user-registered approved local repositories (never internal demo fixtures)
@@ -305,7 +311,13 @@ export const NewInvestigation: React.FC<Props> = ({
                       }}
                       style={{ flex: 1 }}
                     />
-                    <button type="button" className="button" onClick={handleInspectGitHub} disabled={inspecting}>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={handleInspectGitHub}
+                      disabled={FRONTEND_ONLY || inspecting}
+                      title={FRONTEND_ONLY ? "Connect a local ResolveQ backend to check repositories." : undefined}
+                    >
                       <SearchCheck size={14} />
                       {inspecting ? "Checking…" : "Check"}
                     </button>
@@ -395,7 +407,13 @@ export const NewInvestigation: React.FC<Props> = ({
                       value={regLabel}
                       onChange={(e) => setRegLabel(e.target.value)}
                     />
-                    <button type="button" className="button" onClick={handleRegisterLocal}>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={handleRegisterLocal}
+                      disabled={FRONTEND_ONLY}
+                      title={FRONTEND_ONLY ? "Connect a local ResolveQ backend to register repositories." : undefined}
+                    >
                       Register
                     </button>
                   </div>
@@ -647,11 +665,22 @@ export const NewInvestigation: React.FC<Props> = ({
             </div>
           )}
 
-          <div>
-            <button type="submit" className="button primary" disabled={submitting} style={{ padding: "12px 22px", fontSize: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <button
+              type="submit"
+              className="button primary"
+              disabled={FRONTEND_ONLY || submitting}
+              title={FRONTEND_ONLY ? "Backend execution is offline in frontend-only mode." : undefined}
+              style={{ padding: "12px 22px", fontSize: 14 }}
+            >
               {submitting ? "Starting…" : mode === "repo_analysis" ? "Analyze Repository" : "Start Investigation"}
               <ArrowUpRight size={15} />
             </button>
+            {FRONTEND_ONLY && (
+              <span className="muted" style={{ fontSize: 12 }}>
+                Backend offline — connect a local ResolveQ server to run investigations.
+              </span>
+            )}
           </div>
         </div>
 
@@ -691,8 +720,8 @@ export const NewInvestigation: React.FC<Props> = ({
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
               <span className="muted">Local AI</span>
               <Badge
-                value={systemStatus?.ai?.ready ? "READY" : "DEGRADED"}
-                label={systemStatus?.ai?.ready ? systemStatus.ai.model : "Fallback"}
+                value={systemStatus?.ai?.ready ? "READY" : FRONTEND_ONLY ? "FAILED" : "DEGRADED"}
+                label={systemStatus?.ai?.ready ? systemStatus.ai.model : FRONTEND_ONLY ? "Offline" : "Fallback"}
               />
             </div>
           </div>

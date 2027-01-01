@@ -4,6 +4,11 @@
 
 Verifiable Multi-Agent Code & Incident Resolution — **Hackathon Problem Statement PS-07**.
 
+- **Hosted Frontend (Vercel, frontend-only):** https://resolveq.vercel.app
+- **Full Functional Application (local backend + Docker + Ollama):** Run locally via `START_RESOLVEQ.bat` (`http://127.0.0.1:3001` frontend → `http://127.0.0.1:8001` FastAPI backend)
+
+> **Note:** The hosted Vercel deployment runs in `VITE_FRONTEND_ONLY=true` mode (the original ResolveQ UI with backend-dependent actions disabled and no localhost API calls, fake data, or preloaded demo reports). Live sandboxed execution, multi-agent investigation, evidence collection, and human-approved recovery run locally against Docker Desktop and Ollama.
+
 ![ResolveQ Overview Dashboard](docs/screenshots/02_dashboard.png)
 
 ---
@@ -106,12 +111,8 @@ All three default Dockerfiles (`sandbox/Dockerfile.python`, `sandbox/Dockerfile.
 See [DEMO_GUIDE.md](DEMO_GUIDE.md) for 3-minute and 5-minute demo scripts covering Inventory (`4` commits), Hotel Booking (`INSUFFICIENT_REGRESSION_COVERAGE` vs. covered), Shipping (`3` commits), Storefront (misleading DB log), Negative 404, Replay, and PDF export.
 
 ## 13. Automated Test Results
-- **Backend `pytest` (sequential, zero lock contention):** **`58/58` passing** (`0` failed, `0` skipped, `30.30s`):
-  - `test_iter1.py` (`6`), `test_iter2.py` (`7`), `test_iter3.py` (`2`), `test_phase5.py` (`8`), `test_phase6.py` (`15`), `test_phase7.py` (`3`, incl. **real Docker orphan-container reconciliation**), `test_phase9_1.py` (`8`), `test_resolveq.py` (`9`).
-- **Frontend build (`tsc -b && vite build`):** `0` errors (`10.64s`, `2470` modules).
-- **Real External GitHub Repos Validated:** `mdn/beginner-html-site-styled` (`19` commits, Static HTML/CSS/JS, `1/1`), `render-examples/fastapi` (`6` commits, FastAPI, `2/2`), `render-examples/express-hello-world` (`19` commits, Express, `1/1`).
-- **Mandatory NL-Only Inventory Run (`1269a687`):** Reproduced `3/3`, all 5 real-LLM agents, `v1.2.0` blocked (`repro_fixed: false`), **`v1.1.0` blocked (`auto_val_reg_2` invalid-quantity regression)**, **`v1.0.0` `AWAITING_APPROVAL` (`7/7`, `indep=4`)**.
-- **Full final release results:** See [RELEASE_REPORT.md](RELEASE_REPORT.md).
+- **Backend `pytest` (sequential, zero lock contention):** **`122` passed, `0` failed, `1` skipped** covering investigation orchestration, evidence verification, visual HTML/PDF reports, screenshot provenance, defect grouping, requirement coverage, rollback safety gates, numeric-variation diagnostics, and public-mode access controls.
+- **Frontend build (`tsc -b && vite build`):** `0` errors.
 
 ## 14. Security & Isolation
 See [docs/09_SECURITY_AND_SANDBOX.md](docs/09_SECURITY_AND_SANDBOX.md).
